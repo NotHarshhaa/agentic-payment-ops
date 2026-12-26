@@ -10,6 +10,8 @@
 
 An intelligent financial operations platform that uses multi-agent AI workflows, distributed event correlation, and deterministic safety controls to investigate payment failures and recommend evidence-backed recovery actions.
 
+[**Visit the website**](https://notharshhaa.github.io/agentic-payment-ops/) for recordings, the architecture, and security and governance.
+
 </div>
 
 When a payment times out, the customer may already have been charged. Retrying blindly can charge them twice.
@@ -213,6 +215,7 @@ GitHub Actions runs these checks on every push to `master` and every pull reques
 | [![Browser tests](https://github.com/NotHarshhaa/agentic-payment-ops/actions/workflows/browser-tests.yml/badge.svg)](https://github.com/NotHarshhaa/agentic-payment-ops/actions/workflows/browser-tests.yml) | Broken pages and features, at desktop and phone size |
 | [![Docker stack](https://github.com/NotHarshhaa/agentic-payment-ops/actions/workflows/docker-stack.yml/badge.svg)](https://github.com/NotHarshhaa/agentic-payment-ops/actions/workflows/docker-stack.yml) | A fault between the eight services, by following an event through them |
 | [![Security](https://github.com/NotHarshhaa/agentic-payment-ops/actions/workflows/security.yml/badge.svg)](https://github.com/NotHarshhaa/agentic-payment-ops/actions/workflows/security.yml) | Risky code and packages with known vulnerabilities, also every Monday |
+| [![Website](https://github.com/NotHarshhaa/agentic-payment-ops/actions/workflows/website.yml/badge.svg)](https://github.com/NotHarshhaa/agentic-payment-ops/actions/workflows/website.yml) | Broken links and missing images in `docs`, which it then publishes to GitHub Pages |
 
 The API reference is at http://localhost:8000/docs.
 
@@ -229,6 +232,7 @@ backend/
   services/        Database, Gemini, log import, simulator, Redis, Kafka
   api/             REST and streaming endpoints
 data/              Recovery policy, event schema and synthetic generator
+docs/              The website, screenshots and architecture notes
 frontend/          Next.js dashboard
 observability/     Prometheus and Grafana configuration
 ```
