@@ -141,7 +141,7 @@ The labels come from the generator that wrote the logs, and both belong to this 
 
 ## Run without Docker
 
-You need Python 3.11 or later and Node.js 20.9 or later.
+You need Python 3.11 or later and Node.js 22 or later.
 
 ```bash
 python -m venv .venv
@@ -192,6 +192,27 @@ pytest                                                # unit, API and safety tes
 python -m backend.evaluation                          # scores, attacks and missing logs
 python -m data.synthetic.generator --dataset batch    # writes one file per log source
 ```
+
+The browser tests start their own API and database. Run them in `frontend` with the Python environment active:
+
+```bash
+npx playwright install chromium
+npm run build
+npm run test:browser
+```
+
+GitHub Actions runs these checks on every push to `master` and every pull request that touches the code they cover:
+
+| Workflow | What it catches |
+|---|---|
+| [![Backend tests](https://github.com/NotHarshhaa/agentic-payment-ops/actions/workflows/backend-tests.yml/badge.svg)](https://github.com/NotHarshhaa/agentic-payment-ops/actions/workflows/backend-tests.yml) | Unit, API and safety tests on Python 3.11, 3.13 and 3.15, and on Windows |
+| [![Safety evaluation](https://github.com/NotHarshhaa/agentic-payment-ops/actions/workflows/safety-evaluation.yml/badge.svg)](https://github.com/NotHarshhaa/agentic-payment-ops/actions/workflows/safety-evaluation.yml) | An unsafe retry, or an attack on the agents that gets through, on four sets of payments |
+| [![PostgreSQL and Redis](https://github.com/NotHarshhaa/agentic-payment-ops/actions/workflows/postgres-redis.yml/badge.svg)](https://github.com/NotHarshhaa/agentic-payment-ops/actions/workflows/postgres-redis.yml) | API behaviour that differs from SQLite and in-memory locks |
+| [![Log format](https://github.com/NotHarshhaa/agentic-payment-ops/actions/workflows/log-format.yml/badge.svg)](https://github.com/NotHarshhaa/agentic-payment-ops/actions/workflows/log-format.yml) | A schema, generated log file or import that no longer agrees with the others |
+| [![Dashboard build](https://github.com/NotHarshhaa/agentic-payment-ops/actions/workflows/dashboard.yml/badge.svg)](https://github.com/NotHarshhaa/agentic-payment-ops/actions/workflows/dashboard.yml) | Type errors and failed builds on Node.js 22 and 24 |
+| [![Browser tests](https://github.com/NotHarshhaa/agentic-payment-ops/actions/workflows/browser-tests.yml/badge.svg)](https://github.com/NotHarshhaa/agentic-payment-ops/actions/workflows/browser-tests.yml) | Broken pages and features, at desktop and phone size |
+| [![Docker stack](https://github.com/NotHarshhaa/agentic-payment-ops/actions/workflows/docker-stack.yml/badge.svg)](https://github.com/NotHarshhaa/agentic-payment-ops/actions/workflows/docker-stack.yml) | A fault between the eight services, by following an event through them |
+| [![Security](https://github.com/NotHarshhaa/agentic-payment-ops/actions/workflows/security.yml/badge.svg)](https://github.com/NotHarshhaa/agentic-payment-ops/actions/workflows/security.yml) | Risky code and packages with known vulnerabilities, also every Monday |
 
 The API reference is at http://localhost:8000/docs.
 

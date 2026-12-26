@@ -1,0 +1,86 @@
+# Starts all eight services the way the README does, and follows one event through them.
+name: Docker stack
+
+on:
+  push:
+    branches: [master]
+    paths: &paths
+      - "backend/**"
+      - "data/**"
+      - "docker/**"
+      - "docker-compose.yml"
+      - "frontend/**"
+      - "observability/**"
+      - "requirements.txt"
+      - ".dockerignore"
+      - ".github/workflows/docker-stack.yml"
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  COMPOSE_PROFILES: observability,streaming
+  KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+
+defaults:
+  run:
+    shell: bash # Also fails when a command in the middle of a pipe fails.
+
+jobs:
+  smoke-test:
+    name: Build and smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker compose config --quiet
+      - run: docker compose build
+      - run: docker compose up --detach --wait --wait-timeout 180
+
+      - name: The API uses PostgreSQL, Redis and Kafka
+        run: |
+          curl -fsS http://localhost:8000/health |
+            jq -e 'if [.ok, .database.detail, .coordination.detail, .streaming.detail] == [true, "postgresql", "redis", "kafka"] then . else halt_error end'
+
+      - name: The dashboard shows the synthetic day
+        run: |
+          curl -fsS http://localhost:3000/api/overview | jq -e '.counters | if .total == 395 then . else halt_error end'
+          for page in / /transactions /transactions/TXN-500000 /incidents /simulator /evaluation /import /audit; do
+            curl -fsS -o /dev/null -w "%{http_code} $page\n" "http://localhost:3000$page"
+          done
+
+      - name: A charged payment is not retried
+        run: |
+          curl -fsS -X POST http://localhost:3000/api/transactions/TXN-500000/investigate |
+            jq -e '.recommendation.actions | if . == ["DO_NOT_RETRY", "RECONCILE"] then . else halt_error end'
+
+      - name: An event sent to Kafka becomes a payment
+        run: |
+          jq -nc '{event_id: "ci-1", transaction_id: "TXN-CI", timestamp: (now | todate), service: "payment-service", event_type: "PAYMENT_INITIATED", synthetic: true}' |
+            docker compose exec -T kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 --topic payment-events
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://localhost:8000/api/transactions/TXN-CI | jq -e .case.case_id
+
+      - name: Prometheus, Grafana and Jaeger receive data
+        run: |
+          wait_for() {
+            for _ in $(seq 30); do
+              if curl -fsS "$2" | jq -e "$3" > /dev/null; then echo "$1 is ready"; return; fi
+              sleep 2
+            done
+            echo "::error::$1 did not receive data"; return 1
+          }
+          wait_for Prometheus "http://localhost:9090/api/v1/query?query=up" '.data.result | length > 0 and all(.value[1] == "1")'
+          wait_for Grafana "http://localhost:3001/api/search?type=dash-db" 'length > 0'
+          wait_for Jaeger "http://localhost:16686/api/services" '.data | index("agentic-payment-ops")'
+
+      - name: Show the logs
+        if: ${{ failure() }}
+        run: docker compose ps --all; docker compose logs --tail 80

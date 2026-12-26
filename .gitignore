@@ -17,6 +17,8 @@ node_modules/
 .next/
 next-env.d.ts
 *.tsbuildinfo
+frontend/test-results/
+frontend/playwright-report/
 
 # Tooling
 .claude/settings.local.json

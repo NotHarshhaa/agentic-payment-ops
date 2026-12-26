@@ -22,9 +22,14 @@ export function CommandPalette({ open, onClose, onAsk }: { open: boolean; onClos
   const dialog = useRef<HTMLDialogElement>(null);
   const listId = useId();
   const [query, setQuery] = useState("");
-  const [payments, setPayments] = useState<CasePage["items"]>([]);
+  const [found, setFound] = useState<{ text: string; items: CasePage["items"] } | null>(null);
+  const [entered, setEntered] = useState<string | null>(null);
   const [active, setActive] = useState(0);
   const text = query.trim();
+  const lower = text.toLowerCase();
+  const loaded = found?.text === text;
+  // Until the new results arrive, keep only the old ones that still match, so Enter cannot open a different payment.
+  const payments = loaded ? found.items : (found?.items ?? []).filter((payment) => payment.case_id.toLowerCase().includes(lower));
 
   useEffect(() => {
     if (open && !dialog.current?.open) dialog.current?.showModal();
@@ -37,9 +42,9 @@ export function CommandPalette({ open, onClose, onAsk }: { open: boolean; onClos
     const filter = text ? `q=${encodeURIComponent(text)}` : "needs_attention=true";
     const timer = setTimeout(async () => {
       try {
-        setPayments((await send<CasePage>(`/transactions?${filter}&order=priority&limit=5`, undefined, controller.signal)).items);
+        setFound({ text, items: (await send<CasePage>(`/transactions?${filter}&order=priority&limit=5`, undefined, controller.signal)).items });
       } catch {
-        if (!controller.signal.aborted) setPayments([]);
+        if (!controller.signal.aborted) setFound({ text, items: [] });
       }
     }, 140);
     return () => {
@@ -52,7 +57,6 @@ export function CommandPalette({ open, onClose, onAsk }: { open: boolean; onClos
     onClose();
     router.push(href);
   };
-  const lower = text.toLowerCase();
   const items: Item[] = [
     ...payments.map((payment) => ({
       key: payment.case_id,
@@ -73,6 +77,12 @@ export function CommandPalette({ open, onClose, onAsk }: { open: boolean; onClos
   const selected = Math.min(active, items.length - 1);
 
   useEffect(() => {
+    if (!open || !loaded || entered !== text) return;
+    setEntered(null);
+    items[0]?.run();
+  }, [open, loaded, entered, text]);
+
+  useEffect(() => {
     if (open) document.getElementById(`${listId}-${selected}`)?.scrollIntoView({ block: "nearest" });
   }, [open, listId, selected]);
 
@@ -82,6 +92,8 @@ export function CommandPalette({ open, onClose, onAsk }: { open: boolean; onClos
       onClose={() => {
         setQuery("");
         setActive(0);
+        setFound(null);
+        setEntered(null);
         onClose();
       }}
       onClick={(event) => event.target === dialog.current && onClose()}
@@ -109,7 +121,8 @@ export function CommandPalette({ open, onClose, onAsk }: { open: boolean; onClos
             setActive((selected + step + items.length) % Math.max(1, items.length));
           } else if (event.key === "Enter") {
             event.preventDefault();
-            items[selected]?.run();
+            if (loaded || active > 0) items[selected]?.run();
+            else setEntered(text); // Runs as soon as the results for this text are in.
           }
         }}
         placeholder="Payment, page or question"

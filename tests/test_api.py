@@ -4,16 +4,13 @@ from collections import Counter
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.config import Settings
 from backend.main import create_app
 from tests.conftest import NOW
 
 
 @pytest.fixture(scope="module")
-def client(tmp_path_factory):
-    database = tmp_path_factory.mktemp("db") / "test.db"
-    settings = Settings(_env_file=None, database_url=f"sqlite+aiosqlite:///{database.as_posix()}")
-    with TestClient(create_app(settings)) as client:
+def client(app_settings):
+    with TestClient(create_app(app_settings)) as client:
         yield client
 
 
@@ -23,10 +20,11 @@ def stream(client, case_id):
     return [json.loads(chunk.removeprefix("data: ")) for chunk in response.text.strip().split("\n\n")]
 
 
-def test_health_reports_what_is_really_in_use(client):
+def test_health_reports_what_is_really_in_use(client, app_settings):
     body = client.get("/health").json()
     assert body["ok"]
-    assert (body["database"]["detail"], body["coordination"]["detail"]) == ("sqlite", "memory")
+    assert body["database"]["detail"] == app_settings.database_url.split("+")[0]
+    assert body["coordination"]["detail"] == ("redis" if app_settings.redis_url else "memory")
     assert body["reasoning"]["detail"] == "rules"
 
 

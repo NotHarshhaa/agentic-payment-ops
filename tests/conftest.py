@@ -1,12 +1,23 @@
-"""Shared fixtures. Nothing here touches the network or a real database."""
+"""Shared fixtures. Tests use a temporary SQLite file and in-memory locks, and never reach the internet.
 
-from collections.abc import Callable
+Set TEST_DATABASE_URL and TEST_REDIS_URL to run the same tests on PostgreSQL and Redis. Each use creates its own
+database on that server and drops it afterwards, so existing databases are never touched.
+"""
+
+import asyncio
+import os
+import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
+import asyncpg
 import pytest
+from sqlalchemy import make_url
 
 from backend.assessment import Assessment, assess
-from backend.config import PROJECT_ROOT
+from backend.config import PROJECT_ROOT, Settings
 from backend.domain import Case, EventType, PaymentEvent, Service
 from backend.safety.policy import RecoveryPolicy
 from data.synthetic.generator import SyntheticGenerator
@@ -46,6 +57,40 @@ class EventLog:
     def start(self, txn: str = "T1", at: float = 0, *, key: str | None = "k1", trace: str = "tr1", **fields) -> None:
         fields = {"amount_minor": 50_000, "currency": "INR", "attempt": 1, **fields}
         self.add("PAYMENT_INITIATED", at, transaction_id=txn, trace_id=trace, idempotency_key=key, **fields)
+
+
+@contextmanager
+def empty_database(directory: Path) -> Iterator[str]:
+    server = os.environ.get("TEST_DATABASE_URL")
+    if not server:
+        yield f"sqlite+aiosqlite:///{(directory / 'test.db').as_posix()}"
+        return
+
+    async def run(statement: str) -> None:
+        connection = await asyncpg.connect(server)
+        try:
+            await connection.execute(statement)
+        finally:
+            await connection.close()
+
+    name = f"test_{uuid.uuid4().hex}"
+    asyncio.run(run(f"CREATE DATABASE {name}"))
+    try:
+        yield make_url(server).set(database=name).render_as_string(hide_password=False)
+    finally:
+        asyncio.run(run(f"DROP DATABASE {name} WITH (FORCE)"))
+
+
+@pytest.fixture
+def database_url(tmp_path: Path) -> Iterator[str]:
+    with empty_database(tmp_path) as url:
+        yield Settings(_env_file=None, database_url=url).database_url
+
+
+@pytest.fixture(scope="module")
+def app_settings(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Settings]:
+    with empty_database(tmp_path_factory.mktemp("db")) as url:
+        yield Settings(_env_file=None, database_url=url, redis_url=os.environ.get("TEST_REDIS_URL"))
 
 
 @pytest.fixture

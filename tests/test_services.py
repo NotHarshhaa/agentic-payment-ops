@@ -1,5 +1,7 @@
 import asyncio
 import json
+import os
+import uuid
 from datetime import timedelta
 
 import pytest
@@ -9,7 +11,7 @@ from backend.agents.tools import MemorySource
 from backend.assessment import assess
 from backend.config import PROJECT_ROOT, Settings
 from backend.domain import PaymentEvent
-from backend.services.coordination import Busy, MemoryCoordinator
+from backend.services.coordination import Busy, create_coordinator
 from backend.services.database import create_engine, create_tables
 from backend.services.kafka_consumer import parse_messages
 from backend.services.repository import Repository
@@ -32,17 +34,28 @@ def test_bad_stream_messages_are_skipped():
 
 
 async def test_lock_is_exclusive_and_released():
-    coordinator = MemoryCoordinator()
-    async with coordinator.lock("k", ttl=5):
+    coordinator, key = create_coordinator(os.environ.get("TEST_REDIS_URL")), uuid.uuid4().hex
+    async with coordinator.lock(key, ttl=5):
         with pytest.raises(Busy):
-            async with coordinator.lock("k", ttl=5):
+            async with coordinator.lock(key, ttl=5):
                 pass
         with pytest.raises(Busy):
-            async with coordinator.lock("k", ttl=5, wait=0.05):
+            async with coordinator.lock(key, ttl=5, wait=0.05):
                 pass
     async with asyncio.timeout(1):
-        async with coordinator.lock("k", ttl=5):
+        async with coordinator.lock(key, ttl=5):
             pass
+    await coordinator.close()
+
+
+async def test_cached_values_come_back_until_dropped():
+    coordinator, key = create_coordinator(os.environ.get("TEST_REDIS_URL")), uuid.uuid4().hex
+    assert await coordinator.get(key) is None
+    await coordinator.put(key, {"amount": "₹5,000"}, ttl=5)
+    assert await coordinator.get(key) == {"amount": "₹5,000"}
+    await coordinator.drop(key)
+    assert await coordinator.get(key) is None
+    await coordinator.close()
 
 
 def test_generator_is_deterministic_and_never_writes_the_future():
@@ -57,8 +70,8 @@ def test_published_event_schema_is_current():
     assert published == PaymentEvent.model_json_schema(), "Regenerate it: see docs/architecture.md"
 
 
-async def test_an_older_read_model_is_replaced_and_events_are_kept(tmp_path):
-    engine = create_engine(f"sqlite+aiosqlite:///{(tmp_path / 'old.db').as_posix()}")
+async def test_an_older_read_model_is_replaced_and_events_are_kept(database_url):
+    engine = create_engine(database_url)
     await create_tables(engine)
     repository = Repository(engine)
     await repository.add_events(SyntheticGenerator(seed=3, anchor=NOW).generate("batch"))
@@ -71,11 +84,11 @@ async def test_an_older_read_model_is_replaced_and_events_are_kept(tmp_path):
     await engine.dispose()
 
 
-async def test_database_lookups_match_the_in_memory_ones(tmp_path, policy):
+async def test_database_lookups_match_the_in_memory_ones(database_url, policy):
     """Evaluation reads from memory and the live app from the database, so both must see the same evidence."""
     events = SyntheticGenerator(seed=3, anchor=NOW).generate("batch")
     result = assess(events, policy, NOW)
-    engine = create_engine(f"sqlite+aiosqlite:///{(tmp_path / 'same.db').as_posix()}")
+    engine = create_engine(database_url)
     await create_tables(engine)
     stored, memory = Repository(engine), MemorySource(events, result.cases, result.incidents)
     await stored.add_events(events)

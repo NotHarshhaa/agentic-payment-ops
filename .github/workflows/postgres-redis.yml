@@ -1,0 +1,59 @@
+# The other tests use SQLite and in-memory locks. This runs the API on the same services as Docker Compose.
+name: PostgreSQL and Redis
+
+on:
+  push:
+    branches: [master]
+    paths: &paths
+      - "backend/**"
+      - "data/**"
+      - "tests/**"
+      - "requirements.txt"
+      - ".github/workflows/postgres-redis.yml"
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration:
+    name: API on PostgreSQL ${{ matrix.postgres }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["16", "17"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}-alpine
+        env:
+          POSTGRES_USER: payment_ops
+          POSTGRES_PASSWORD: payment_ops
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U payment_ops"
+          --health-interval 3s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:8-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 3s --health-timeout 3s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgresql://payment_ops:payment_ops@localhost:5432/payment_ops
+      TEST_REDIS_URL: redis://localhost:6379/0
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: pytest --durations=5 tests/test_api.py tests/test_api_features.py tests/test_services.py

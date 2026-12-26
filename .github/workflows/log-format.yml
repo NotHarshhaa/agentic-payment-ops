@@ -1,0 +1,90 @@
+# The published schema, the generated log files and the import page must agree on one format.
+name: Log format
+
+on:
+  push:
+    branches: [master]
+    paths: &paths
+      - "backend/**"
+      - "data/**"
+      - "requirements.txt"
+      - ".github/workflows/log-format.yml"
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash # Also fails when a command in the middle of a pipe fails.
+
+jobs:
+  log-files:
+    name: ${{ matrix.dataset }}, ${{ matrix.payments }} payments
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { dataset: batch, payments: 20 }
+          - { dataset: day, payments: 395 }
+    env:
+      DATASET: ${{ matrix.dataset }}
+      PAYMENTS: ${{ matrix.payments }}
+      DATABASE_URL: sqlite+aiosqlite:///./log-format.db
+      AUTO_SEED: "false"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt "jsonschema[format]>=4.25,<5"
+
+      - name: The published schema matches the code
+        run: |
+          python -c "import json; from backend.domain import PaymentEvent; print(json.dumps(PaymentEvent.model_json_schema(), indent=2))" > data/schemas/payment_event.schema.json
+          git diff --exit-code -- data/schemas
+
+      - name: The same seed writes the same files
+        run: |
+          for run in first second; do
+            python -m data.synthetic.generator --dataset "$DATASET" --anchor 2026-12-01T12:00:00+00:00 --out "logs/$run"
+          done
+          diff -r logs/first logs/second
+
+      - name: Every event follows the schema and is labelled synthetic
+        run: |
+          python - <<'PY'
+          import json, pathlib
+          from jsonschema import Draft202012Validator, FormatChecker
+
+          schema = json.loads(pathlib.Path("data/schemas/payment_event.schema.json").read_text())
+          validator = Draft202012Validator(schema, format_checker=FormatChecker())
+          files = sorted(pathlib.Path("logs/first").glob("*.json"))
+          assert len(files) == 5, files
+          for file in files:
+              events = json.loads(file.read_text())  # Can be empty: a normal day has no policy records.
+              problems = [error.message for event in events for error in validator.iter_errors(event)]
+              assert not problems, (file.name, problems[:3])
+              assert all(event["synthetic"] is True for event in events), file.name
+              print(f"{file.name}: {len(events)} events")
+          PY
+
+      - name: The files can be imported together, as on the import page
+        run: |
+          python -m uvicorn backend.main:app --port 8000 > api.log 2>&1 &
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:8000/health
+          jq --slurp '{text: (add | tojson), synthetic: true}' logs/first/*.json |
+            curl -fsS --json @- http://127.0.0.1:8000/api/import |
+            jq -e '{records, added, problems} | if .problems == [] and .added == .records then . else halt_error end'
+          curl -fsS http://127.0.0.1:8000/api/overview | jq -e --argjson n "$PAYMENTS" '.counters | if .total == $n then . else halt_error end'
+      - if: ${{ failure() }}
+        run: cat api.log || true

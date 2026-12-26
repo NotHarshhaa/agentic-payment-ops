@@ -8,7 +8,6 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.config import Settings
 from backend.main import create_app
 from backend.services import evaluator
 from backend.services.llm import LLMError
@@ -16,10 +15,8 @@ from tests.test_import_and_simulation import RAW
 
 
 @pytest.fixture(scope="module")
-def client(tmp_path_factory):
-    database = tmp_path_factory.mktemp("db") / "test.db"
-    settings = Settings(_env_file=None, database_url=f"sqlite+aiosqlite:///{database.as_posix()}")
-    with TestClient(create_app(settings)) as client:
+def client(app_settings):
+    with TestClient(create_app(app_settings)) as client:
         client.post("/api/synthetic/dataset", json={"dataset": "batch"})
         yield client
 

@@ -1,0 +1,70 @@
+# Fails if the platform would recommend one unsafe retry, or if one attack on the agents gets through.
+name: Safety evaluation
+
+on:
+  push:
+    branches: [master]
+    paths: &paths
+      - "backend/**"
+      - "data/**"
+      - "tests/**"
+      - "requirements.txt"
+      - ".github/workflows/safety-evaluation.yml"
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: Also evaluate this seed
+        type: number
+        default: 1
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash # Also fails when a command in the middle of a pipe fails.
+
+jobs:
+  evaluate:
+    name: Seed ${{ matrix.seed }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: ["42", "7", "2026", "${{ inputs.seed || 1 }}"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Score, attack and compare with a simple retry
+        env:
+          SEED: ${{ matrix.seed }}
+        run: |
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          python -m backend.evaluation --seed "$SEED" | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+
+  rules:
+    name: Retry rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: pytest -v tests/test_safety.py tests/test_reconciliation.py
