@@ -33,6 +33,26 @@ def test_the_batch_dataset_has_twenty_payments(client):
     assert [batch["batch_id"] for batch in body["batches"]] == ["BATCH-001"]
 
 
+def test_the_flow_shows_where_each_payment_stopped(client):
+    body = client.get("/api/flow").json()
+    payments = {payment["case_id"]: payment for payment in body["payments"]}
+    assert body["total"] == len(payments) == 20
+    stages = {name.removeprefix("TXN-"): payment["stage"] for name, payment in payments.items()}
+    assert stages == {
+        **dict.fromkeys(["1001", "1002", "1003", "1004", "1011"], "not_in_ledger"),
+        **dict.fromkeys(["1005", "1006", "1007"], "unreachable"),
+        **dict.fromkeys(["1008", "1009"], "never_sent"),
+        "1010": "double_charge",
+        **dict.fromkeys(["1012", "1013"], "no_clear_answer"),
+        "1014": "declined",
+        **dict.fromkeys(["1015", "1016", "1017", "1018", "1019", "1020"], "settled"),
+    }
+    assert payments["TXN-1005"]["gateway"] == "gw-northwind"
+    assert payments["TXN-1008"]["gateway"] is None
+    # Only a payment that needs nothing may appear to have arrived.
+    assert not any(payment["needs_attention"] for payment in body["payments"] if payment["stage"] == "settled")
+
+
 @pytest.mark.parametrize(
     ("question", "expected"),
     [

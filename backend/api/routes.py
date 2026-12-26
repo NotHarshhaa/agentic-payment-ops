@@ -12,6 +12,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from backend.agents.copilot import CopilotAnswer, ask
 from backend.api.exports import audit_csv, case_brief
+from backend.api.flow import build_flow
 from backend.api.overview import build_overview, group_by_action
 from backend.api.schemas import (
     CaseDetail,
@@ -21,6 +22,7 @@ from backend.api.schemas import (
     DatasetRequest,
     ErrorMessage,
     EvaluationPage,
+    Flow,
     Health,
     ImportReport,
     ImportRequest,
@@ -55,7 +57,7 @@ from backend.services.coordination import Busy
 from backend.services.evaluator import EvaluationFailed, run_evaluation
 from backend.services.live import LiveRun
 from backend.services.log_import import ImportPreview, read_logs
-from backend.services.operations import OVERVIEW_CACHE_KEY, Operations
+from backend.services.operations import FLOW_CACHE_KEY, OVERVIEW_CACHE_KEY, Operations
 from backend.services.repository import CaseFilter, Order
 from backend.services.simulator import SimulationRequest, SimulationResult, simulate
 from backend.workflows.investigation import surrounding_infrastructure
@@ -63,7 +65,7 @@ from backend.workflows.investigation import surrounding_infrastructure
 router = APIRouter()
 api = APIRouter(prefix="/api")
 
-_OVERVIEW_CACHE_SECONDS = 5
+_CACHE_SECONDS = 5
 
 
 def get_operations(request: Request) -> Operations:
@@ -137,8 +139,18 @@ async def overview(operations: Ops) -> Overview:
         return Overview.model_validate(cached)
     result = await build_overview(operations.repository)
     await operations.coordinator.put(
-        OVERVIEW_CACHE_KEY, result.model_dump(mode="json"), ttl=_OVERVIEW_CACHE_SECONDS
+        OVERVIEW_CACHE_KEY, result.model_dump(mode="json"), ttl=_CACHE_SECONDS
     )
+    return result
+
+
+@api.get("/flow")
+async def flow(operations: Ops) -> Flow:
+    """Every payment's place on the route from merchant to settlement."""
+    if cached := await operations.coordinator.get(FLOW_CACHE_KEY):
+        return Flow.model_validate(cached)
+    result = await build_flow(operations.repository)
+    await operations.coordinator.put(FLOW_CACHE_KEY, result.model_dump(mode="json"), ttl=_CACHE_SECONDS)
     return result
 
 

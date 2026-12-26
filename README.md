@@ -40,7 +40,7 @@ Gemini is optional. Without a key, built-in rules do the reasoning and every fea
 2. **Open the case** to see the timeline by service, the causes that were ruled out, and the seven retry checks.
 3. **Open the simulator** and play a model that insists on a retry. Try to get it past the safety engine.
 4. **Run the evaluation** to score every decision, compare it with a simple retry, and attack the agents.
-5. **Play a live incident** at the bottom of the overview, and ask the copilot what to look at first.
+5. **Watch the money move** on the flow page. Replay the day, jump to an incident, or break something and see the payments pour out where they fail. Then ask the copilot what to look at first.
 
 ## Screenshots
 

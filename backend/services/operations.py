@@ -27,6 +27,7 @@ from data.synthetic.generator import Dataset, SyntheticGenerator
 logger = logging.getLogger(__name__)
 
 OVERVIEW_CACHE_KEY = "overview"
+FLOW_CACHE_KEY = "flow"
 _REBUILD_LOCK_SECONDS = 60
 _INVESTIGATION_LOCK_SECONDS = 120
 
@@ -72,6 +73,7 @@ class Operations:
             assessment = assess(await self.repository.all_events(), self.policy, datetime.now(UTC))
             await self.repository.replace_read_models(assessment.cases, assessment.incidents)
             await self.coordinator.drop(OVERVIEW_CACHE_KEY)
+            await self.coordinator.drop(FLOW_CACHE_KEY)
             self.version += 1
         for status in CaseStatus:
             CASES.labels(status).set(sum(case.status is status for case in assessment.cases))

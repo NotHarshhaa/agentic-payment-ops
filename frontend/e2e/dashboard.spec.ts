@@ -16,6 +16,7 @@ const test = base.extend<{ errors: string[] }>({
 
 const PAGES = [
   ["/", /Agentic Payment/],
+  ["/flow", "Flow"],
   ["/transactions", "Payments"],
   ["/transactions/TXN-500000", "TXN-500000"],
   ["/incidents", "Incidents"],
@@ -52,6 +53,22 @@ test("the simulator refuses a model that insists on a retry", async ({ page }) =
   await page.getByText("Retry", { exact: true }).click();
   await expect(verdict).toContainText("The safety engine rejects “retry”");
   await expect(verdict.getByRole("heading")).toHaveText("Do not retry, reconcile");
+});
+
+test("the flow map lists what stopped, and replays the day", async ({ page }) => {
+  await page.goto("/flow");
+  const map = page.getByRole("region", { name: "Payment flow" });
+  const pool = map.getByRole("button", { name: /^Not in ledger: / });
+  await expect(pool).toHaveAccessibleName(/^Not in ledger: [1-9]/);
+  await pool.click();
+  await expect(pool).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("region", { name: "Not in ledger" }).getByRole("link").first()).toHaveAttribute("href", /\/transactions\/TXN-/);
+
+  const total = await map.getByRole("button", { name: /^Payment service: / }).getAttribute("aria-label");
+  await page.getByRole("slider", { name: "Time" }).fill("0");
+  await expect(map.getByRole("button", { name: /^Payment service: / })).not.toHaveAccessibleName(total!);
+  await page.getByRole("button", { name: "Back to now" }).click();
+  await expect(map.getByRole("button", { name: /^Payment service: / })).toHaveAccessibleName(total!);
 });
 
 test("the copilot will not retry a charged payment, and Escape closes it", async ({ page }) => {

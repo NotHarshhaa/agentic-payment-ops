@@ -154,6 +154,13 @@ class Repository:
         async with self._session() as session:
             return [PaymentEvent.model_validate(body) for body in await session.scalars(statement)]
 
+    async def processor_events(self) -> list[PaymentEvent]:
+        kinds = [
+            EventType.PROCESSOR_REQUEST_SENT.value, EventType.PROCESSOR_ACCEPTED.value,
+            EventType.PROCESSOR_REJECTED.value, EventType.PROCESSOR_UNREACHABLE.value,
+        ]
+        return await self._events_where(EventRow.event_type.in_(kinds))
+
     async def clear_dataset(self) -> None:
         """Remove the synthetic dataset and everything derived from it. The audit log stays."""
         async with self._session.begin() as session:

@@ -13,8 +13,8 @@ const SCENARIOS: { id: LiveScenario; title: string; detail: string }[] = [
   { id: "duplicate_charge", title: "Duplicate charge", detail: "3 retries charge the customer again" },
 ];
 
-/** Starts a short incident that arrives in real time, so an operator can watch the platform react. */
-export function LiveScenarios() {
+/** Starts a short incident that arrives in real time. `showAt` is the element to scroll to, where it can be watched. */
+export function LiveScenarios({ showAt }: { showAt?: string }) {
   const { run, play } = useLive();
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
@@ -31,7 +31,9 @@ export function LiveScenarios() {
               disabled={running || starting}
               onClick={async () => {
                 setStarting(true);
-                setError(await play(id));
+                const problem = await play(id);
+                setError(problem);
+                if (!problem && showAt) document.getElementById(showAt)?.scrollIntoView();
                 setStarting(false);
               }}
               className="flex h-full w-full items-center gap-3.5 rounded-[18px] bg-soft p-4 text-left transition-colors enabled:hover:bg-[#e6e4ea] disabled:opacity-55"

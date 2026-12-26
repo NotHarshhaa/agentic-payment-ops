@@ -3,6 +3,7 @@ import { Clusters } from "@/components/clusters";
 import { Counters } from "@/components/counters";
 import { Hero } from "@/components/hero";
 import { LiveScenarios } from "@/components/live-scenarios";
+import { PaymentFlow } from "@/components/payment-flow";
 import { PaymentTable } from "@/components/payment-table";
 import { LoadDataset } from "@/components/load-dataset";
 import { Section } from "@/components/section";
@@ -10,14 +11,15 @@ import { TextLink } from "@/components/text-link";
 import { VolumeChart } from "@/components/volume-chart";
 import { get } from "@/lib/api";
 import { count, zoneLabel } from "@/lib/format";
-import type { CasePage, Overview } from "@/lib/types";
+import type { CasePage, Flow, Overview } from "@/lib/types";
 
 /** The same story in each dataset: a timeout, an acceptance downstream, and no ledger entry. */
 const EXAMPLES = ["TXN-500000", "TXN-1001"];
 
 export default async function OverviewPage() {
-  const [overview, urgent, ...examples] = await Promise.all([
+  const [overview, flow, urgent, ...examples] = await Promise.all([
     get<Overview>("/api/overview"),
+    get<Flow>("/api/flow"),
     get<CasePage>("/api/transactions", { needs_attention: "true", order: "priority", limit: "6" }),
     ...EXAMPLES.map((q) => get<CasePage>("/api/transactions", { q, limit: "1" })),
   ]);
@@ -29,6 +31,10 @@ export default async function OverviewPage() {
       <Hero overview={overview} exampleId={exampleId} />
       <div className="wrap pt-10 pb-24">
         <Counters counters={overview.counters} />
+
+        <Section title="Where the money goes" note={<TextLink href="/flow">Replay the day</TextLink>}>
+          <PaymentFlow flow={flow} incidents={overview.incidents} compact />
+        </Section>
 
         <Section
           title="Look at these first"

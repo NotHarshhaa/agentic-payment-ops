@@ -154,6 +154,42 @@ class Overview(BaseModel):
     batches: list[BatchSummary]
 
 
+#: Where a payment is, or where it left the route from merchant to settlement.
+FlowStage = Literal[
+    "in_progress",
+    "awaiting_settlement",
+    "settled",
+    "never_sent",
+    "unreachable",
+    "declined",
+    "no_clear_answer",
+    "not_in_ledger",
+    "double_charge",
+    "records_disagree",
+]
+
+
+class FlowPayment(BaseModel):
+    case_id: str
+    started_at: AwareDatetime
+    amount_minor: int | None
+    currency: str | None
+    merchant_id: str | None
+    #: The last gateway that was tried, when a log names one.
+    gateway: str | None
+    stage: FlowStage
+    posted: bool
+    attempts: int
+    needs_attention: bool
+
+
+class Flow(BaseModel):
+    """The newest payments, oldest first. `total` also counts the ones left out."""
+
+    total: int
+    payments: list[FlowPayment]
+
+
 class IncidentDetail(BaseModel):
     incident: Incident
     evidence: list[PaymentEvent]

@@ -113,6 +113,38 @@ export interface Overview {
   batches: Batch[];
 }
 
+/** Where a payment is, or where it left the route from merchant to settlement. */
+export type FlowStage =
+  | "in_progress"
+  | "awaiting_settlement"
+  | "settled"
+  | "never_sent"
+  | "unreachable"
+  | "declined"
+  | "no_clear_answer"
+  | "not_in_ledger"
+  | "double_charge"
+  | "records_disagree";
+
+export interface FlowPayment {
+  case_id: string;
+  started_at: string;
+  amount_minor: number | null;
+  currency: string | null;
+  merchant_id: string | null;
+  gateway: string | null;
+  stage: FlowStage;
+  posted: boolean;
+  attempts: number;
+  needs_attention: boolean;
+}
+
+/** The newest payments, oldest first. `total` also counts the ones left out. */
+export interface Flow {
+  total: number;
+  payments: FlowPayment[];
+}
+
 export interface PaymentEvent {
   event_id: string;
   timestamp: string;
