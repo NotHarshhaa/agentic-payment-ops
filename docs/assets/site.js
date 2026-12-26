@@ -131,7 +131,35 @@ void main(){
     const [left, right] = $$(".meta span", replay);
     const segments = $$(".segments i", replay);
     const finished = { title: title.textContent, body: [...body.childNodes], left: left.textContent, right: right.textContent };
+    const line = (at) => el("li", {}, el("b", { textContent: steps[at][0] }), el("span", { textContent: steps[at][1] }));
     let timer = 0;
+
+    // Hold the height of the tallest step, so the page does not move while it plays.
+    const finalCard = replay.cloneNode(true);
+    const hold = () => {
+      const trial = finalCard.cloneNode(true);
+      trial.inert = true;
+      trial.style.cssText = `position: absolute; visibility: hidden; min-height: 0; width: ${replay.getBoundingClientRect().width}px`;
+      replay.after(trial);
+      let tallest = trial.getBoundingClientRect().height;
+      $("h2", trial).textContent = "TXN-500000";
+      $(".actions", trial).hidden = true;
+      steps.forEach((_, at) => {
+        const first = Math.max(0, at - 2);
+        $(".body", trial).replaceChildren(el("ul", {}, ...steps.slice(first, at + 1).map((_, i) => line(first + i))));
+        tallest = Math.max(tallest, trial.getBoundingClientRect().height);
+      });
+      trial.remove();
+      replay.style.minHeight = `${Math.ceil(tallest)}px`;
+    };
+    let width = 0;
+    new ResizeObserver(() => {
+      if (replay.offsetWidth === width) return;
+      width = replay.offsetWidth;
+      hold();
+    }).observe(replay);
+    document.fonts.ready.then(hold);
+
     const show = (at) => {
       if (at === steps.length) {
         title.textContent = finished.title;
@@ -148,7 +176,7 @@ void main(){
         body.replaceChildren(el("ul"));
       }
       const list = $("ul", body);
-      list.append(el("li", {}, el("b", { textContent: steps[at][0] }), el("span", { textContent: steps[at][1] })));
+      list.append(line(at));
       if (list.children.length > 3) list.firstChild.remove();
       segments.forEach((segment, i) => (segment.className = i < at ? "done" : i === at ? "now" : ""));
       left.textContent = `Step ${at + 1} of ${steps.length}`;
