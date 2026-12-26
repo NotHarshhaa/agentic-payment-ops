@@ -3,7 +3,10 @@ import Link from "next/link";
 
 import { Pill, StatusPill, ToneIcon } from "@/components/badges";
 import { CaseInvestigation } from "@/components/case-investigation";
+import { EvidenceLanes } from "@/components/evidence-lanes";
+import { PriorityReasons } from "@/components/priority";
 import { ReviewForm } from "@/components/review-form";
+import { TextLink } from "@/components/text-link";
 import { get } from "@/lib/api";
 import {
   actionSentence, clock, count, dayAndTime, merchant, money, offset, stateTone, words, zoneLabel, type Tone,
@@ -42,9 +45,16 @@ export default async function CasePage({ params }: PageProps<"/transactions/[id]
             )}
           </p>
         </div>
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
           <StatusPill status={item.status} />
           <span className="title text-[34px]">{money(snapshot.amount_minor, snapshot.currency)}</span>
+          <a
+            href={`/api/transactions/${encodeURIComponent(item.case_id)}/brief`}
+            download
+            className="grid h-11 place-items-center rounded-[14px] bg-white px-4 text-[15px] font-[620] transition-colors hover:bg-[#ebe5da]"
+          >
+            Download brief
+          </a>
         </div>
       </header>
 
@@ -59,11 +69,12 @@ export default async function CasePage({ params }: PageProps<"/transactions/[id]
 
       <div className="mt-5 grid grid-cols-[minmax(0,1fr)] items-start gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">
         <div className="order-2 grid grid-cols-[minmax(0,1fr)] gap-5 lg:order-1">
-          <CaseInvestigation caseId={item.case_id} latest={investigations[0] ?? null} />
+          <CaseInvestigation caseId={item.case_id} latest={investigations[0] ?? null} timeline={timeline} />
 
           <section className="card p-6 sm:p-7">
-            <h2 className="title text-[27px]">Timeline</h2>
-            <ol className="mt-5">
+            <h2 className="title mb-4 text-[27px]">Timeline</h2>
+            <EvidenceLanes timeline={timeline} cited={investigations[0]?.root_cause.evidence_event_ids ?? []} />
+            <ol className="mt-5 border-t border-line pt-6">
               {timeline.map((entry) => (
                 <TimelineRow key={entry.event_id} entry={entry} />
               ))}
@@ -189,6 +200,13 @@ export default async function CasePage({ params }: PageProps<"/transactions/[id]
             </ul>
           </section>
 
+          {item.priority.factors.length > 0 && (
+            <section className="card p-6">
+              <h2 className="mb-3 text-[19px] font-[660] tracking-[-0.03em]">Why it is ranked here</h2>
+              <PriorityReasons priority={item.priority} />
+            </section>
+          )}
+
           <section className="card p-6">
             <h2 className="mb-4 text-[19px] font-[660] tracking-[-0.03em]">Your decision</h2>
             <ReviewForm caseId={item.case_id} />
@@ -206,14 +224,6 @@ export default async function CasePage({ params }: PageProps<"/transactions/[id]
         </aside>
       </div>
     </div>
-  );
-}
-
-function TextLink({ href, children }: { href: string; children: React.ReactNode }) {
-  return (
-    <Link href={href} className="font-[600] text-ink underline decoration-2 decoration-black/20 underline-offset-4 hover:decoration-hot">
-      {children}
-    </Link>
   );
 }
 
@@ -241,7 +251,7 @@ const DOTS: Record<TimelineEntry["tone"], string> = {
 /** Infrastructure events sit on the same line as the payment's own, in a hollow marker. */
 function TimelineRow({ entry }: { entry: TimelineEntry }) {
   return (
-    <li className="group grid grid-cols-[62px_14px_minmax(0,1fr)] gap-x-3 sm:grid-cols-[72px_14px_minmax(0,1fr)_auto]">
+    <li id={entry.event_id} className="timeline-row group grid grid-cols-[62px_14px_minmax(0,1fr)] gap-x-3 sm:grid-cols-[72px_14px_minmax(0,1fr)_auto]">
       <span className="label pt-1 text-right text-mut">{offset(entry.offset_ms)}</span>
       <span className="relative flex justify-center" aria-hidden>
         <span className="absolute inset-y-0 w-0.5 bg-line group-first:top-2.5 group-last:bottom-auto group-last:h-2.5" />

@@ -8,7 +8,8 @@ import logging
 
 from pydantic import BaseModel, Field
 
-from backend.agents.base import AgentResult, plural
+from backend.agents.base import AgentResult
+from backend.agents.evidence_critic import evidence_pool, unknown_identifiers
 from backend.domain import (
     CaseStatus,
     DiscrepancyCode,
@@ -20,6 +21,7 @@ from backend.domain import (
 from backend.safety.engine import enforce
 from backend.services.llm import LLMError
 from backend.services.telemetry import LLM_CALLS
+from backend.text import plural
 from backend.workflows.state import InvestigationContext, InvestigationState
 
 logger = logging.getLogger(__name__)
@@ -70,7 +72,7 @@ async def propose_recovery(state: InvestigationState, context: InvestigationCont
 
 
 async def _ask_model(state: InvestigationState, context: InvestigationContext) -> ProposedRecovery:
-    citable = [event.event_id for event in [*state["transaction"].events, *state["infrastructure_events"]]]
+    citable = [event.event_id for event in evidence_pool(state)]
     evidence = {
         "status": state["status"],
         "root_cause": state["root_cause"].model_dump(mode="json", include={"code", "summary", "evidence_event_ids"}),
@@ -81,6 +83,8 @@ async def _ask_model(state: InvestigationState, context: InvestigationContext) -
     draft = await context.reasoner.answer(_TASK, evidence, RecoveryDraft)
     if unknown := set(draft.evidence_event_ids) - set(citable):
         raise LLMError(f"it cited {plural(len(unknown), 'event')} outside this payment")
+    if invented := unknown_identifiers(draft.rationale, state):
+        raise LLMError(f"it mentioned {', '.join(invented)}, which the evidence does not")
     return ProposedRecovery(
         actions=list(dict.fromkeys(draft.actions)),
         rationale=draft.rationale,
@@ -119,7 +123,7 @@ def _next_steps(state: InvestigationState, actions: list[RecoveryAction]) -> lis
         steps.append("Confirm the processor's answer before closing the case.")
     if state["status"] is CaseStatus.DECLINED:
         steps.append("Ask the customer for another payment method.")
-    elif RecoveryAction.DO_NOT_RETRY in actions and len(actions) > 1:
+    elif RecoveryAction.RETRY not in actions and len(actions) > 1:
         steps.append("Block further automatic retries for this payment.")
     if RecoveryAction.HOLD_FOR_VERIFICATION in actions:
         if incident and incident.is_open:

@@ -6,7 +6,7 @@ from time import perf_counter
 
 from langgraph.runtime import Runtime
 
-from backend.domain import AgentStep, PaymentEvent, ReasoningSource
+from backend.domain import AgentStep, PaymentEvent, ReasoningSource, ToolCall
 from backend.services.telemetry import AGENT_LATENCY, tracer
 from backend.workflows.state import InvestigationContext, InvestigationState
 
@@ -19,6 +19,7 @@ class AgentResult:
     summary: str
     evidence_event_ids: list[str] = field(default_factory=list)
     source: ReasoningSource = ReasoningSource.RULES
+    tool_calls: list[ToolCall] = field(default_factory=list)
 
 
 Agent = Callable[[InvestigationState, InvestigationContext], Awaitable[AgentResult]]
@@ -41,6 +42,7 @@ def as_node(name: str, label: str, agent: Agent) -> Node:
             source=result.source,
             duration_ms=round(elapsed * 1000, 2),
             evidence_event_ids=result.evidence_event_ids,
+            tool_calls=result.tool_calls,
         )
         return {**result.updates, "steps": [step]}
 
@@ -49,9 +51,8 @@ def as_node(name: str, label: str, agent: Agent) -> Node:
 
 def evidence_for_model(events: list[PaymentEvent]) -> list[dict]:
     """The event fields the model may see. Customer and merchant identifiers stay out."""
-    fields = {"event_id", "timestamp", "service", "event_type", "attempt", "processor_ref", "resource", "reason_code", "message"}
+    fields = {
+        "event_id", "timestamp", "service", "event_type", "attempt", "processor_ref", "resource", "reason_code",
+        "message", "retry_allowed", "retry_limit",
+    }
     return [event.model_dump(mode="json", include=fields, exclude_none=True) for event in events]
-
-
-def plural(count: int, noun: str) -> str:
-    return f"{count:,} {noun}{'' if count == 1 else 's'}"

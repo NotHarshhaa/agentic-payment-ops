@@ -3,8 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
-import { FILTER_ACTIONS, FILTER_STATUSES, filterHref, type FilterValues } from "@/lib/filters";
-import { actionLabel, statusLabel } from "@/lib/format";
+import { FILTER_ACTIONS, FILTER_PRIORITIES, FILTER_STATUSES, filterHref, type FilterValues } from "@/lib/filters";
+import { actionLabel, priorityLabel, statusLabel } from "@/lib/format";
 
 export function Filters({ values }: { values: FilterValues }) {
   const router = useRouter();
@@ -16,24 +16,29 @@ export function Filters({ values }: { values: FilterValues }) {
   const field = "h-13 rounded-[16px] bg-white text-[15.5px] font-medium";
   return (
     <form
-      className="flex flex-wrap gap-2.5"
+      className="grid grid-cols-2 gap-2.5 md:grid-cols-5"
       aria-busy={pending}
       onSubmit={(event) => {
         event.preventDefault();
         go({});
       }}
     >
-      <label className="min-w-60 flex-1">
-        <span className="sr-only">Search by transaction, idempotency key, processor reference or merchant</span>
-        <input
-          type="search"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="Transaction, key, reference or merchant"
-          maxLength={128}
-          className={`${field} w-full px-5 placeholder:text-mut`}
-        />
-      </label>
+      <div className="col-span-full flex gap-2.5">
+        <label className="min-w-0 flex-1">
+          <span className="sr-only">Search by transaction, idempotency key, processor reference or merchant</span>
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Transaction, key, reference or merchant"
+            maxLength={128}
+            className={`${field} w-full px-5 placeholder:text-mut`}
+          />
+        </label>
+        <button className="h-13 rounded-[16px] bg-ink px-6 text-[15.5px] font-[640] text-white transition-colors hover:bg-black">
+          {pending ? "Searching…" : "Search"}
+        </button>
+      </div>
       <Select label="Show" value={values.view ?? ""} onChange={(view) => go({ view })} className={field}>
         <option value="">All payments</option>
         <option value="attention">Needs a decision</option>
@@ -55,9 +60,19 @@ export function Filters({ values }: { values: FilterValues }) {
           </option>
         ))}
       </Select>
-      <button className="h-13 rounded-[16px] bg-ink px-6 text-[15.5px] font-[640] text-white transition-colors hover:bg-black">
-        {pending ? "Searching…" : "Search"}
-      </button>
+      <Select label="Priority" value={values.priority ?? ""} onChange={(priority) => go({ priority })} className={field}>
+        <option value="">Any priority</option>
+        {FILTER_PRIORITIES.map((level) => (
+          <option key={level} value={level}>
+            {priorityLabel(level)} priority
+          </option>
+        ))}
+      </Select>
+      <Select label="Order" value={values.order ?? "newest"} onChange={(order) => go({ order })} className={field}>
+        <option value="priority">Most urgent first</option>
+        <option value="newest">Newest first</option>
+        <option value="amount">Largest first</option>
+      </Select>
     </form>
   );
 }
@@ -74,7 +89,7 @@ function Select({
   return (
     <label>
       <span className="sr-only">{label}</span>
-      <select value={value} onChange={(event) => onChange(event.target.value)} className={`${className} cursor-pointer border-r-14 border-transparent pl-4`}>
+      <select value={value} onChange={(event) => onChange(event.target.value)} className={`${className} w-full cursor-pointer border-r-14 border-transparent pl-4`}>
         {children}
       </select>
     </label>

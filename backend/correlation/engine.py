@@ -28,6 +28,11 @@ INFRASTRUCTURE_EVENTS = frozenset(
     }
 )
 
+#: Events that show money moved.
+_CHARGE_EVENTS = frozenset(
+    {EventType.PROCESSOR_ACCEPTED, EventType.LEDGER_POSTED, EventType.SETTLEMENT_PENDING, EventType.SETTLEMENT_SETTLED}
+)
+
 #: When clocks agree to the millisecond, fall back to the order these things must happen in.
 _CAUSAL_ORDER = {
     EventType.PAYMENT_INITIATED: 0,
@@ -101,6 +106,37 @@ def flag_suspected_duplicates(
                     suspects[first.case_id].append(second.case_id)
                     suspects[second.case_id].append(first.case_id)
     return dict(suspects)
+
+
+def flag_unclaimed_charges(transactions: Iterable[CorrelatedTransaction], window: timedelta) -> dict[str, list[str]]:
+    """Find charges that belong to no known payment but match one that looks uncharged.
+
+    When the log lines that would link a charge to its payment are lost, the charge is left on its own.
+    The payment then looks safe to retry although the customer has already paid.
+    """
+    transactions = list(transactions)
+    unclaimed = [
+        (transaction.case_id, event)
+        for transaction in transactions
+        if not transaction.transaction_ids
+        for event in transaction.events
+        if event.event_type in _CHARGE_EVENTS and event.amount_minor is not None
+    ]
+    matches: dict[str, list[str]] = {}
+    for transaction in transactions if unclaimed else []:
+        if not transaction.transaction_ids or any(e.event_type in _CHARGE_EVENTS for e in transaction.events):
+            continue
+        priced = next((e for e in transaction.events if e.amount_minor is not None), None)
+        # Without an amount to compare, any unclaimed charge at the right time could be this payment's.
+        found = {
+            case_id
+            for case_id, charge in unclaimed
+            if timedelta() <= charge.timestamp - transaction.events[0].timestamp <= window
+            and (priced is None or (charge.amount_minor, charge.currency) == (priced.amount_minor, priced.currency))
+        }
+        if found:
+            matches[transaction.case_id] = sorted(found)
+    return matches
 
 
 def _index_by_key(events: list[PaymentEvent]) -> dict[tuple[str, str], list[int]]:

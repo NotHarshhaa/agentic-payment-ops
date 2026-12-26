@@ -30,6 +30,7 @@ _TITLES: dict[E, tuple[str, str]] = {
     E.LEDGER_POST_FAILED: ("Ledger posting failed", "critical"),
     E.SETTLEMENT_PENDING: ("Settlement pending", "neutral"),
     E.SETTLEMENT_SETTLED: ("Settled", "good"),
+    E.POLICY_RECORDED: ("Retry policy recorded", "neutral"),
 }
 
 

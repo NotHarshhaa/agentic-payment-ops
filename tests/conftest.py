@@ -21,6 +21,7 @@ _SERVICES = {
     "DB": Service.DATABASE,
     "LEDGER": Service.LEDGER,
     "SETTLEMENT": Service.SETTLEMENT,
+    "POLICY": Service.POLICY,
 }
 
 

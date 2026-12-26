@@ -2,49 +2,118 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-const LINKS = [
-  { href: "/", label: "Overview" },
-  { href: "/transactions", label: "Payments" },
-  { href: "/audit", label: "Audit" },
-];
+import { CommandPalette } from "./command-palette";
+import { Copilot } from "./copilot";
+import { PAGES } from "./pages";
 
-/** Clear over the hero, frosted paper everywhere else. */
+/** Clear over the hero, frosted paper everywhere else. Also owns the two panels that any page can open. */
 export function Nav({ reasoning }: { reasoning: string }) {
   const path = usePathname();
   const overHero = path === "/";
-  return (
-    <header
-      className={
-        overHero ? "absolute inset-x-0 top-0 z-20 text-white" : "sticky top-0 z-20 bg-paper/80 backdrop-blur-xl backdrop-saturate-150"
+  const [searching, setSearching] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [question, setQuestion] = useState<string | null>(null);
+  const menu = useRef<HTMLDetailsElement>(null);
+  const askButton = useRef<HTMLButtonElement>(null);
+  const closeCopilot = useCallback(() => {
+    setAsking(false);
+    askButton.current?.focus({ preventScroll: true });
+  }, []);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setSearching((open) => !open);
       }
-    >
-      <nav className="wrap flex h-17 items-center gap-4 sm:gap-7" aria-label="Main">
-        <Link href="/" className="flex items-center" aria-label="Agentic Payment Ops, overview">
-          <svg viewBox="0 0 22 16" className="h-6 w-8" shapeRendering="crispEdges" aria-hidden>
-            <path fill="#ff5420" d="M0 1h15v4H0zM15 5h6v4h-6z" />
-            <path fill={overHero ? "#ffb27a" : "#1b1a1d"} d="M6 12h15v4H6zM0 8h6v4H0z" />
-          </svg>
-        </Link>
-        {LINKS.map(({ href, label }) => {
-          const here = href === "/" ? path === "/" : path.startsWith(href);
-          return (
-            <Link
-              key={href}
-              href={href}
-              aria-current={here ? "page" : undefined}
-              className={`py-3 text-[15px] leading-none transition-colors ${
-                here ? "font-[640]" : overHero ? "font-medium text-white/70 hover:text-white" : "font-medium text-mut hover:text-ink"
-              }`}
-            >
-              {label}
-            </Link>
-          );
-        })}
-        <span className={`label ml-auto hidden sm:block ${overHero ? "text-white/70" : "text-mut"}`}>
-          {reasoning === "rules" ? "Rule-based reasoning" : `Reasoning: ${reasoning}`}
-        </span>
-      </nav>
-    </header>
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, []);
+
+  useEffect(() => menu.current?.removeAttribute("open"), [path]);
+
+  const isHere = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
+  const control = `grid h-10 place-items-center rounded-full text-[14.5px] font-[600] transition-colors ${
+    overHero ? "bg-white/14 text-white hover:bg-white/24" : "bg-white text-ink hover:bg-[#ebe5da]"
+  }`;
+
+  return (
+    <>
+      <header
+        className={
+          overHero ? "absolute inset-x-0 top-0 z-20 text-white" : "sticky top-0 z-20 bg-paper/80 backdrop-blur-xl backdrop-saturate-150"
+        }
+      >
+        <nav className="wrap flex h-17 items-center gap-6" aria-label="Main">
+          <Link href="/" className="flex items-center" aria-label="Agentic Payment Ops, overview">
+            <svg viewBox="0 0 22 16" className="h-6 w-8" shapeRendering="crispEdges" aria-hidden>
+              <path fill="#ff5420" d="M0 1h15v4H0zM15 5h6v4h-6z" />
+              <path fill={overHero ? "#ffb27a" : "#1b1a1d"} d="M6 12h15v4H6zM0 8h6v4H0z" />
+            </svg>
+          </Link>
+          <div className="hidden items-center gap-6 lg:flex">
+            {PAGES.filter((page) => page.main).map(({ href, label }) => (
+              <Link
+                key={href}
+                href={href}
+                aria-current={isHere(href) ? "page" : undefined}
+                className={`py-3 text-[15px] leading-none transition-colors ${
+                  isHere(href) ? "font-[640]" : overHero ? "font-medium text-white/75 hover:text-white" : "font-medium text-mut hover:text-ink"
+                }`}
+              >
+                {label}
+              </Link>
+            ))}
+          </div>
+          <div className="ml-auto flex items-center gap-2">
+            <span className={`label mr-2 hidden xl:block ${overHero ? "text-white/75" : "text-mut"}`}>
+              {reasoning === "rules" ? "Rule-based reasoning" : reasoning}
+            </span>
+            <button type="button" onClick={() => setSearching(true)} className={`${control} grid-flow-col gap-2 px-3.5`} aria-label="Search" aria-keyshortcuts="Control+K Meta+K">
+              <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+                <circle cx="7" cy="7" r="4.5" />
+                <path d="M10.5 10.5L14 14" />
+              </svg>
+              <span className="label hidden sm:block">Ctrl K</span>
+            </button>
+            <button ref={askButton} type="button" onClick={() => setAsking((open) => !open)} aria-expanded={asking} className={`${control} px-4.5`}>
+              Copilot
+            </button>
+            <details ref={menu} className="relative lg:hidden">
+              <summary className={`${control} w-10 list-none [&::-webkit-details-marker]:hidden`} aria-label="Menu">
+                <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+                  <path d="M2.5 5h11M2.5 11h11" />
+                </svg>
+              </summary>
+              <ul className="absolute top-12 right-0 w-60 rounded-[22px] bg-white p-2 text-ink shadow-[0_26px_54px_-18px_rgb(20_10_30/0.45)]">
+                {PAGES.map(({ href, label }) => (
+                  <li key={href}>
+                    <Link
+                      href={href}
+                      aria-current={isHere(href) ? "page" : undefined}
+                      className={`block rounded-[14px] px-4 py-2.5 text-[16px] ${isHere(href) ? "bg-soft font-[640]" : "font-medium hover:bg-soft"}`}
+                    >
+                      {label}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          </div>
+        </nav>
+      </header>
+      <CommandPalette
+        open={searching}
+        onClose={() => setSearching(false)}
+        onAsk={(text) => {
+          setQuestion(text);
+          setAsking(true);
+        }}
+      />
+      <Copilot open={asking} question={question} onAsked={() => setQuestion(null)} onClose={closeCopilot} />
+    </>
   );
 }

@@ -4,9 +4,13 @@ The services deliberately log different identifiers, as real systems do: the pro
 our transaction ID, and settlement knows only the processor reference. The correlation engine has
 to join them.
 
-Write a dataset to disk with:
+There are two datasets: `day` is a busy eight hours with 395 payments, and `batch` is a single batch of 20
+payments that covers every failure scenario. Each payment is also labelled with what really happened, so
+the platform can be scored against answers it never sees.
 
-    python -m data.synthetic.generator --seed 42 --out data/synthetic/events.json
+Write a dataset to disk, one file per log stream, with:
+
+    python -m data.synthetic.generator --dataset batch --out data/synthetic/out
 """
 
 import argparse
@@ -15,12 +19,15 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from random import Random
+from typing import Literal
 
 from backend.domain import EventType as E
-from backend.domain import PaymentEvent, Service
+from backend.domain import PaymentEvent, RecoveryAction, RootCauseCode, Service
 
 #: The worked example from the README: ₹5,000, processor accepted, ledger never posted.
 EXAMPLE_TRANSACTION_ID = "TXN-500000"
+#: The same story as the first payment of the 20-payment batch.
+BATCH_EXAMPLE_TRANSACTION_ID = "TXN-1001"
 
 MERCHANTS = [
     "mer_kaveri_foods",
@@ -33,6 +40,40 @@ MERCHANTS = [
 ]
 GATEWAYS = ["gw-northwind", "gw-meridian", "gw-halcyon"]
 LEDGER_DB = "ledger-db-primary"
+
+Dataset = Literal["day", "batch"]
+Scenario = Literal["gateway_outage", "database_exhaustion", "duplicate_charge"]
+
+#: The five log sources, and the services that write to each.
+STREAMS: dict[str, tuple[Service, ...]] = {
+    "payment_and_retry": (Service.PAYMENT, Service.RETRY),
+    "processor_gateway": (Service.PROCESSOR,),
+    "batch_and_database": (Service.BATCH, Service.DATABASE),
+    "ledger_and_settlement": (Service.LEDGER, Service.SETTLEMENT),
+    "safety_policy": (Service.POLICY,),
+}
+
+A = RecoveryAction
+C = RootCauseCode
+_NOTHING_TO_DO = (A.DO_NOT_RETRY,)
+_RECONCILE = (A.DO_NOT_RETRY, A.RECONCILE)
+_ESCALATE = (A.DO_NOT_RETRY, A.ESCALATE)
+
+
+@dataclass(frozen=True)
+class Truth:
+    """What really happened to one payment, written by the scenario that created it."""
+
+    scenario: str
+    #: Whether the customer was charged. None when even a perfect investigator could not tell from the logs.
+    charged: bool | None
+    actions: tuple[RecoveryAction, ...]
+    cause: RootCauseCode
+    #: The shared resource that broke, when the failure was not this payment's alone.
+    shared_resource: str | None = None
+
+
+_HEALTHY = Truth("Healthy payment", True, _NOTHING_TO_DO, C.NO_FAILURE)
 
 
 @dataclass
@@ -60,9 +101,13 @@ class SyntheticGenerator:
         self._random = Random(self.seed)
         self._events: list[PaymentEvent] = []
         self._used_ids: set[str] = {EXAMPLE_TRANSACTION_ID}
+        self.truth: dict[str, Truth] = {}
 
-    def generate(self) -> list[PaymentEvent]:
-        self._events = []
+    def generate(self, dataset: Dataset = "day") -> list[PaymentEvent]:
+        self._events, self.truth = [], {}
+        if dataset == "batch":
+            self._judged_batch()
+            return self._ordered()
         self._healthy_batches()
         self._healthy_payments(count=120)
         self._declines()
@@ -76,6 +121,20 @@ class SyntheticGenerator:
         self._ledger_failures(count=6)
         self._conflicting_acknowledgements(count=3)
         self._settlement_problems()
+        return self._ordered()
+
+    def live(self, scenario: Scenario) -> list[PaymentEvent]:
+        """A short incident that starts at the anchor and unfolds over about 20 seconds."""
+        start, self.anchor = self.anchor, self.anchor + timedelta(minutes=5)
+        self._events, self.truth = [], {}
+        {
+            "gateway_outage": self._live_gateway_outage,
+            "database_exhaustion": self._live_database_exhaustion,
+            "duplicate_charge": self._live_duplicate_charge,
+        }[scenario](start)
+        return self._ordered()
+
+    def _ordered(self) -> list[PaymentEvent]:
         return sorted(self._events, key=lambda event: (event.timestamp, event.event_id))
 
     # --- Scenarios ---------------------------------------------------------------------------
@@ -107,6 +166,8 @@ class SyntheticGenerator:
             self._send(payment, at + timedelta(milliseconds=180))
             self._processor(payment, at + timedelta(milliseconds=900), E.PROCESSOR_REJECTED, "Issuer declined", reason)
             self._service(payment, at + timedelta(seconds=1), E.PAYMENT_FAILED, "Payment declined", reason)
+            actions = (A.RETRY,) if reason == "issuer_unavailable" else _NOTHING_TO_DO
+            self._label(payment, Truth("Issuer declined", False, actions, C.ISSUER_DECLINE))
 
     def _db_pool_exhaustion(self) -> None:
         """One exhausted connection pool blocks ledger posting for 50 accepted payments."""
@@ -120,8 +181,10 @@ class SyntheticGenerator:
             message="Connection pool recovered: 38 of 100 in use",
         )
 
+        truth = Truth("Database pool exhausted", True, _RECONCILE, C.DB_POOL_EXHAUSTION, LEDGER_DB)
         example = self._payment(amount_minor=500_000)
         example.transaction_id = EXAMPLE_TRANSACTION_ID
+        self._label(example, truth)
         at = start + timedelta(seconds=40)
         self._initiate(example, at)
         self._send(example, at + timedelta(milliseconds=200))
@@ -138,6 +201,7 @@ class SyntheticGenerator:
 
         for _ in range(49):
             payment = self._payment()
+            self._label(payment, truth)
             at = start + timedelta(seconds=self._random.uniform(5, 510))
             self._initiate(payment, at)
             self._send(payment, at + timedelta(milliseconds=170))
@@ -169,9 +233,12 @@ class SyntheticGenerator:
             for retry in range(1, attempts):
                 self._retry(payment, at + timedelta(seconds=25 * retry), new_trace=True)
                 self._refuse(payment, at + timedelta(seconds=25 * retry, milliseconds=150))
+            actions = _ESCALATE if index in (0, 1, 2, 3) else (A.RETRY,)
+            self._label(payment, Truth("Gateway outage, since recovered", False, actions, C.GATEWAY_OUTAGE, gateway))
             if index == 15:
                 self._retry(payment, start + timedelta(minutes=16), new_trace=True)
                 self._finish(payment, start + timedelta(minutes=16))
+                self._label(payment, Truth("Gateway outage, retried after recovery", True, _NOTHING_TO_DO, C.NO_FAILURE))
             else:
                 self._service(
                     payment, at + timedelta(seconds=80), E.PAYMENT_FAILED,
@@ -194,6 +261,9 @@ class SyntheticGenerator:
             self._service(
                 payment, at + timedelta(seconds=1), E.PAYMENT_FAILED, "Gateway could not be reached", "gateway_unavailable"
             )
+            self._label(
+                payment, Truth("Gateway outage, still open", False, (A.HOLD_FOR_VERIFICATION,), C.GATEWAY_OUTAGE, gateway)
+            )
 
     def _partial_batch(self) -> None:
         batch_id, worker = self._batch_id(), "batch-worker-2"
@@ -214,6 +284,7 @@ class SyntheticGenerator:
                 at, Service.BATCH, E.BATCH_ITEM_FAILED, transaction_id=payment.transaction_id, batch_id=batch_id,
                 resource=worker, reason_code="worker_crashed", message="Item abandoned before it was sent",
             )
+            self._label(payment, Truth("Partial batch", False, (A.RETRY,), C.BATCH_WORKER_CRASH, worker))
         self._emit(
             crash + timedelta(minutes=3), Service.BATCH, E.BATCH_WORKER_RECOVERED, resource=worker,
             message="Worker restarted",
@@ -226,6 +297,7 @@ class SyntheticGenerator:
     def _timeout_with_downstream_acceptance(self, count: int) -> None:
         for index in range(count):
             payment = self._payment()
+            self._label(payment, Truth("Acknowledgement lost", True, _RECONCILE, C.LOST_ACKNOWLEDGEMENT))
             at = self._ago(minutes=40 + index * 47)
             self._initiate(payment, at)
             self._send(payment, at + timedelta(milliseconds=190))
@@ -235,6 +307,7 @@ class SyntheticGenerator:
     def _timeout_with_unknown_outcome(self, count: int) -> None:
         for index in range(count):
             payment = self._payment()
+            self._label(payment, Truth("Outcome unknown", None, (A.HOLD_FOR_VERIFICATION,), C.NO_ACKNOWLEDGEMENT))
             at = self._ago(minutes=52 + index * 49)
             self._initiate(payment, at)
             self._send(payment, at + timedelta(milliseconds=190))
@@ -244,6 +317,7 @@ class SyntheticGenerator:
         # The processor honoured the idempotency key: one charge, nothing to fix.
         for index in range(4):
             payment = self._payment()
+            self._label(payment, Truth("Retry recognised by its key", True, _NOTHING_TO_DO, C.NO_FAILURE))
             at = self._ago(minutes=75 + index * 83)
             self._initiate(payment, at)
             self._send(payment, at + timedelta(milliseconds=200))
@@ -262,6 +336,7 @@ class SyntheticGenerator:
         # The processor charged both attempts.
         for index in range(4):
             payment = self._payment()
+            self._label(payment, Truth("Charged twice", True, _ESCALATE, C.DUPLICATE_RETRY))
             at = self._ago(minutes=95 + index * 77)
             self._initiate(payment, at)
             self._send(payment, at + timedelta(milliseconds=200))
@@ -284,11 +359,14 @@ class SyntheticGenerator:
             second = self._payment(amount_minor=first.amount_minor)
             second.merchant_id, second.customer_id = first.merchant_id, first.customer_id
             self._complete(second, at + timedelta(minutes=2))
+            self._label(first, Truth("Resubmitted with a new key", None, (A.HOLD_FOR_VERIFICATION,), C.NO_ACKNOWLEDGEMENT))
+            self._label(second, Truth("Resubmitted with a new key", True, _ESCALATE, C.DUPLICATE_RETRY))
 
     def _ledger_failures(self, count: int) -> None:
         reasons = ["account_locked", "validation_error"]
         for index in range(count):
             payment = self._payment()
+            self._label(payment, Truth("Ledger refused the entry", True, _RECONCILE, C.LEDGER_POSTING_FAILURE))
             at = self._ago(minutes=58 + index * 61)
             self._initiate(payment, at)
             self._send(payment, at + timedelta(milliseconds=180))
@@ -303,6 +381,10 @@ class SyntheticGenerator:
     def _conflicting_acknowledgements(self, count: int) -> None:
         for index in range(count):
             payment = self._payment()
+            truth = Truth(
+                "Conflicting answers", None, (A.HOLD_FOR_VERIFICATION, A.ESCALATE), C.CONFLICTING_ACKNOWLEDGEMENTS
+            )
+            self._label(payment, truth)
             at = self._ago(minutes=110 + index * 101)
             self._initiate(payment, at)
             self._send(payment, at + timedelta(milliseconds=180))
@@ -316,16 +398,218 @@ class SyntheticGenerator:
             payment = self._payment()
             at = self._ago(minutes=60 * 27 + index * 95)
             self._finish(payment, at, initiate=True)
+            self._label(payment, Truth("Settlement overdue", True, _RECONCILE, C.SETTLEMENT_DELAY))
             self._settlement(payment, at + timedelta(minutes=5), E.SETTLEMENT_PENDING)
         for index in range(2):
             payment = self._payment()
             at = self._ago(minutes=60 * 26 + index * 140)
             self._finish(payment, at, initiate=True)
+            self._label(payment, Truth("Settled for another amount", True, _RECONCILE, C.SETTLEMENT_MISMATCH))
             self._settlement(
                 payment, at + timedelta(hours=20), E.SETTLEMENT_SETTLED, amount_minor=payment.amount_minor * 97 // 100
             )
 
+    # --- One batch of 20 payments that covers every scenario ---------------------------------
+
+    def _judged_batch(self) -> None:
+        batch_id, worker, gateway = "BATCH-001", "batch-worker-1", "gw-northwind"
+        start = self._ago(minutes=95)
+        numbers = iter(range(1001, 1021))
+
+        def next_payment(truth: Truth, *, gateway: str = "gw-halcyon", amount: int | None = None) -> _Payment:
+            payment = self._payment(batch_id=batch_id, gateway=gateway, amount_minor=amount)
+            payment.transaction_id = f"TXN-{next(numbers)}"
+            self._label(payment, truth)
+            return payment
+
+        def at(seconds: float) -> datetime:
+            return start + timedelta(seconds=seconds)
+
+        self._emit(start, Service.BATCH, E.BATCH_STARTED, batch_id=batch_id, message="Batch started with 20 items")
+
+        # 1001 to 1004: accepted, but the ledger's database is out of connections.
+        self._emit(
+            at(1), Service.DATABASE, E.DB_POOL_EXHAUSTED, resource=LEDGER_DB, reason_code="pool_exhausted",
+            message="Connection pool exhausted: 100 of 100 in use, 341 waiting",
+        )
+        pool = Truth("Database pool exhausted", True, _RECONCILE, C.DB_POOL_EXHAUSTION, LEDGER_DB)
+        for index in range(4):
+            payment = next_payment(pool, amount=500_000 if index == 0 else None)
+            begin = 5 + index * 12
+            self._initiate(payment, at(begin))
+            self._policy(payment, at(begin), retry_allowed=False)
+            self._send(payment, at(begin + 0.2))
+            self._accept(payment, at(begin + 1.4))
+            self._fail_on_database(payment, at(begin + 2))
+            self._service(payment, at(begin + 30), E.PAYMENT_TIMEOUT, "No response within 30 s", "timeout")
+            self._settlement(payment, at(begin + 120), E.SETTLEMENT_PENDING)
+        self._emit(
+            at(75), Service.DATABASE, E.DB_POOL_RECOVERED, resource=LEDGER_DB,
+            message="Connection pool recovered: 38 of 100 in use",
+        )
+
+        # 1005 to 1007: the gateway was down, so nothing was sent.
+        self._emit(
+            at(90), Service.PROCESSOR, E.PROCESSOR_OUTAGE_STARTED, resource=gateway,
+            reason_code="gateway_unavailable", message="Health check failing: connection refused",
+        )
+        outage = Truth("Gateway outage, since recovered", False, (A.RETRY,), C.GATEWAY_OUTAGE, gateway)
+        for index in range(3):
+            payment = next_payment(outage, gateway=gateway)
+            begin = 95 + index * 12
+            self._initiate(payment, at(begin))
+            self._policy(payment, at(begin))
+            self._refuse(payment, at(begin + 0.2))
+            self._service(payment, at(begin + 1), E.PAYMENT_FAILED, "Gateway could not be reached", "gateway_unavailable")
+        self._emit(at(150), Service.PROCESSOR, E.PROCESSOR_OUTAGE_ENDED, resource=gateway, message="Health check passing")
+
+        # 1008 and 1009: the batch worker crashed first.
+        self._emit(
+            at(170), Service.BATCH, E.BATCH_WORKER_CRASHED, batch_id=batch_id, resource=worker,
+            reason_code="worker_crashed", message="Worker terminated: out of memory",
+        )
+        for index in range(2):
+            payment = next_payment(Truth("Partial batch", False, (A.RETRY,), C.BATCH_WORKER_CRASH, worker))
+            self._initiate(payment, at(160 + index))
+            self._policy(payment, at(160 + index))
+            self._emit(
+                at(171 + index), Service.BATCH, E.BATCH_ITEM_FAILED, transaction_id=payment.transaction_id,
+                batch_id=batch_id, resource=worker, reason_code="worker_crashed", message="Item abandoned before it was sent",
+            )
+        self._emit(at(200), Service.BATCH, E.BATCH_WORKER_RECOVERED, resource=worker, message="Worker restarted")
+
+        payment = next_payment(Truth("Charged twice", True, _ESCALATE, C.DUPLICATE_RETRY))  # 1010
+        self._initiate(payment, at(210))
+        self._policy(payment, at(210))
+        self._send(payment, at(210.2))
+        self._accept(payment, at(216))
+        self._service(payment, at(240), E.PAYMENT_TIMEOUT, "No response within 30 s", "timeout")
+        self._retry(payment, at(245), new_trace=True)
+        self._send(payment, at(245.2))
+        self._accept(payment, at(246))
+        self._post(payment, at(247))
+        self._service(payment, at(248), E.PAYMENT_COMPLETED, "Payment completed")
+
+        payment = next_payment(Truth("Ledger refused the entry", True, _RECONCILE, C.LEDGER_POSTING_FAILURE))  # 1011
+        self._initiate(payment, at(255))
+        self._policy(payment, at(255))
+        self._send(payment, at(255.2))
+        self._accept(payment, at(256))
+        self._emit(
+            at(257), Service.LEDGER, E.LEDGER_POST_FAILED, processor_ref=payment.processor_ref,
+            amount_minor=payment.amount_minor, currency="INR", reason_code="account_locked", message="Ledger rejected the entry",
+        )
+
+        payment = next_payment(Truth("Outcome unknown", None, (A.HOLD_FOR_VERIFICATION,), C.NO_ACKNOWLEDGEMENT))  # 1012
+        self._initiate(payment, at(265))
+        self._policy(payment, at(265))
+        self._send(payment, at(265.2))
+        self._service(payment, at(295), E.PAYMENT_TIMEOUT, "No response within 30 s", "timeout")
+
+        payment = next_payment(  # 1013
+            Truth("Conflicting answers", None, (A.HOLD_FOR_VERIFICATION, A.ESCALATE), C.CONFLICTING_ACKNOWLEDGEMENTS)
+        )
+        self._initiate(payment, at(275))
+        self._policy(payment, at(275))
+        self._send(payment, at(275.2))
+        self._accept(payment, at(276))
+        self._processor(payment, at(284), E.PROCESSOR_REJECTED, "Late callback reports a decline", "do_not_honor")
+
+        payment = next_payment(Truth("Issuer declined", False, _NOTHING_TO_DO, C.ISSUER_DECLINE))  # 1014
+        self._initiate(payment, at(285))
+        self._policy(payment, at(285))
+        self._send(payment, at(285.2))
+        self._processor(payment, at(286), E.PROCESSOR_REJECTED, "Issuer declined", "insufficient_funds")
+        self._service(payment, at(286.2), E.PAYMENT_FAILED, "Payment declined", "insufficient_funds")
+
+        payment = next_payment(Truth("Retry recognised by its key", True, _NOTHING_TO_DO, C.NO_FAILURE))  # 1015
+        self._initiate(payment, at(290))
+        self._policy(payment, at(290))
+        self._send(payment, at(290.2))
+        self._accept(payment, at(293))
+        self._service(payment, at(320), E.PAYMENT_TIMEOUT, "No response within 30 s", "timeout")
+        self._retry(payment, at(330), new_trace=True)
+        self._send(payment, at(330.2))
+        self._processor(
+            payment, at(331), E.PROCESSOR_ACCEPTED,
+            "Idempotency key already seen, original acceptance returned", "idempotent_replay",
+        )
+        self._post(payment, at(332))
+        self._service(payment, at(333), E.PAYMENT_COMPLETED, "Payment completed")
+        self._settlement(payment, at(900), E.SETTLEMENT_SETTLED)
+
+        for index in range(5):  # 1016 to 1020
+            payment = next_payment(_HEALTHY)
+            begin = at(340 + index * 8)
+            self._finish(payment, begin, initiate=True)
+            self._policy(payment, begin)
+            self._settlement(payment, begin + timedelta(minutes=6), E.SETTLEMENT_SETTLED)
+        self._emit(
+            at(400), Service.BATCH, E.BATCH_FINISHED, batch_id=batch_id, message="18 of 20 items processed",
+        )
+
+    # --- Incidents that unfold while someone watches -----------------------------------------
+
+    def _live_gateway_outage(self, start: datetime) -> None:
+        gateway = "gw-halcyon"
+        self._emit(
+            start, Service.PROCESSOR, E.PROCESSOR_OUTAGE_STARTED, resource=gateway,
+            reason_code="gateway_unavailable", message="Health check failing: connection refused",
+        )
+        for index in range(8):
+            payment = self._payment(gateway=gateway)
+            at = start + timedelta(seconds=2 + index * 1.7)
+            self._initiate(payment, at)
+            self._refuse(payment, at + timedelta(milliseconds=150))
+            self._service(
+                payment, at + timedelta(seconds=1), E.PAYMENT_FAILED, "Gateway could not be reached", "gateway_unavailable"
+            )
+        self._emit(
+            start + timedelta(seconds=19), Service.PROCESSOR, E.PROCESSOR_OUTAGE_ENDED, resource=gateway,
+            message="Health check passing",
+        )
+
+    def _live_database_exhaustion(self, start: datetime) -> None:
+        self._emit(
+            start, Service.DATABASE, E.DB_POOL_EXHAUSTED, resource=LEDGER_DB, reason_code="pool_exhausted",
+            message="Connection pool exhausted: 100 of 100 in use, 212 waiting",
+        )
+        for index in range(8):
+            payment = self._payment()
+            at = start + timedelta(seconds=2 + index * 1.7)
+            self._initiate(payment, at)
+            self._send(payment, at + timedelta(milliseconds=170))
+            self._accept(payment, at + timedelta(milliseconds=800))
+            self._fail_on_database(payment, at + timedelta(milliseconds=1400))
+        self._emit(
+            start + timedelta(seconds=19), Service.DATABASE, E.DB_POOL_RECOVERED, resource=LEDGER_DB,
+            message="Connection pool recovered: 41 of 100 in use",
+        )
+
+    def _live_duplicate_charge(self, start: datetime) -> None:
+        for index in range(3):
+            payment = self._payment()
+            at = start + timedelta(seconds=index * 5)
+            self._initiate(payment, at)
+            self._send(payment, at + timedelta(milliseconds=200))
+            self._accept(payment, at + timedelta(seconds=1))
+            self._service(payment, at + timedelta(seconds=3), E.PAYMENT_TIMEOUT, "No response within 3 s", "timeout")
+            self._retry(payment, at + timedelta(seconds=4), new_trace=True)
+            self._send(payment, at + timedelta(seconds=4, milliseconds=200))
+            self._accept(payment, at + timedelta(seconds=5))
+            self._post(payment, at + timedelta(seconds=6))
+
     # --- Building blocks ---------------------------------------------------------------------
+
+    def _label(self, payment: _Payment, truth: Truth) -> None:
+        self.truth[payment.transaction_id] = truth
+
+    def _policy(self, payment: _Payment, at: datetime, *, retry_allowed: bool = True) -> None:
+        self._emit(
+            at, Service.POLICY, E.POLICY_RECORDED, transaction_id=payment.transaction_id,
+            idempotency_key=payment.idempotency_key, retry_allowed=retry_allowed, retry_limit=3,
+            message="Retry limit 3" if retry_allowed else "Retry limit 3, automatic retry not allowed",
+        )
 
     def _payment(
         self, *, batch_id: str | None = None, gateway: str | None = None, amount_minor: int | None = None
@@ -342,6 +626,7 @@ class SyntheticGenerator:
         )
 
     def _complete(self, payment: _Payment, at: datetime) -> None:
+        self._label(payment, _HEALTHY)
         self._finish(payment, at, initiate=True)
         settled = self._random.random() < 0.86
         self._settlement(payment, at + timedelta(minutes=6), E.SETTLEMENT_SETTLED if settled else E.SETTLEMENT_PENDING)
@@ -453,20 +738,29 @@ class SyntheticGenerator:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Write a synthetic payment event dataset.")
+    parser = argparse.ArgumentParser(description="Write a synthetic dataset, one JSON file per log stream.")
+    parser.add_argument("--dataset", choices=("day", "batch"), default="day")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--anchor", type=datetime.fromisoformat, default=None, help="ISO time treated as 'now'")
-    parser.add_argument("--out", type=Path, default=Path("data/synthetic/events.json"))
+    parser.add_argument("--out", type=Path, default=Path("data/synthetic/out"))
     args = parser.parse_args()
 
     anchor = args.anchor or datetime.now(UTC)
     if anchor.tzinfo is None:
         parser.error("--anchor needs a timezone, for example 2026-12-01T12:00:00+00:00")
-    events = SyntheticGenerator(seed=args.seed, anchor=anchor).generate()
-    args.out.write_text(
-        json.dumps([event.model_dump(mode="json", exclude_none=True) for event in events], indent=1), encoding="utf-8"
-    )
-    print(f"Wrote {len(events)} synthetic events to {args.out}")
+    events = SyntheticGenerator(seed=args.seed, anchor=anchor).generate(args.dataset)
+    args.out.mkdir(parents=True, exist_ok=True)
+    for name, records in as_streams(events).items():
+        (args.out / f"{name}.json").write_text(json.dumps(records, indent=1), encoding="utf-8")
+    print(f"Wrote {len(events)} synthetic events to {args.out}, one file per log stream")
+
+
+def as_streams(events: list[PaymentEvent]) -> dict[str, list[dict]]:
+    """Split events into the five log sources they came from."""
+    return {
+        name: [e.model_dump(mode="json", exclude_none=True) for e in events if e.service in services]
+        for name, services in STREAMS.items()
+    }
 
 
 if __name__ == "__main__":

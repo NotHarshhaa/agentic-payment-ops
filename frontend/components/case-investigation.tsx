@@ -4,14 +4,22 @@ import { motion } from "motion/react";
 import { useRouter } from "next/navigation";
 import { useCallback } from "react";
 
-import { actionSentence, dayAndTime, words, zoneLabel } from "@/lib/format";
-import type { AgentStep, Investigation } from "@/lib/types";
+import { actionSentence, count, dayAndTime, elapsed, words, zoneLabel } from "@/lib/format";
+import type { AgentStep, Critique, Hypothesis, Investigation, TimelineEntry } from "@/lib/types";
 
+import { ToneIcon } from "./badges";
+import { Citations } from "./citations";
 import { Progress } from "./progress";
 import { useInvestigation, type Run } from "./use-investigation";
 
 /** Runs the agents for one case, and shows the latest saved result. */
-export function CaseInvestigation({ caseId, latest }: { caseId: string; latest: Investigation | null }) {
+export function CaseInvestigation({
+  caseId, latest, timeline,
+}: {
+  caseId: string;
+  latest: Investigation | null;
+  timeline: TimelineEntry[];
+}) {
   const router = useRouter();
   const { run, start } = useInvestigation(useCallback(() => router.refresh(), [router]));
   const busy = run.phase === "running";
@@ -46,19 +54,22 @@ export function CaseInvestigation({ caseId, latest }: { caseId: string; latest: 
           that support them.
         </p>
       )}
-      {result && <RootCause result={result} />}
+      {result && <Findings result={result} timeline={timeline} />}
       {steps.length > 0 && <Steps steps={steps} live={busy} />}
     </section>
   );
 }
 
-function RootCause({ result }: { result: Investigation }) {
-  const { root_cause: cause, recommendation } = result;
+function Findings({ result, timeline }: { result: Investigation; timeline: TimelineEntry[] }) {
+  const { root_cause: cause, recommendation, hypotheses, critique } = result;
   return (
     <div className="mt-6">
-      <h3 className="text-[21px] leading-tight font-[650] tracking-[-0.03em]">{words(cause.code)}</h3>
+      <h3 className="text-[23px] leading-tight font-[650] tracking-[-0.03em]">{words(cause.code)}</h3>
       <p className="mt-2 max-w-[62ch] text-[17px] leading-[1.45]">{cause.summary}</p>
-      <p className="mt-2 text-[14.5px] text-mut">
+      <div className="mt-3.5">
+        <Citations ids={cause.evidence_event_ids} timeline={timeline} />
+      </div>
+      <p className="mt-3.5 text-[14.5px] text-mut">
         {words(cause.confidence)} confidence. {cause.scope === "infrastructure" ? "Shared infrastructure problem" : "Specific to this payment"}.
         Explained by {cause.source === "gemini" ? "Gemini" : "rules"}, {dayAndTime(result.started_at)} {zoneLabel}.
         {cause.rule_code && ` The rules pointed to ${words(cause.rule_code).toLowerCase()} instead.`}
@@ -69,7 +80,7 @@ function RootCause({ result }: { result: Investigation }) {
           {actionSentence(recommendation.actions)}”.
         </p>
       )}
-      <h4 className="mt-6 text-[16px] font-[640]">Next steps</h4>
+      <h4 className="mt-7 text-[17px] font-[640] tracking-[-0.015em]">Next steps</h4>
       <ol className="mt-2 max-w-[62ch] list-decimal space-y-1.5 pl-5 text-[16px] leading-[1.45] marker:text-mut">
         {recommendation.next_steps.map((step) => (
           <li key={step} className="pl-1">
@@ -77,6 +88,78 @@ function RootCause({ result }: { result: Investigation }) {
           </li>
         ))}
       </ol>
+      {hypotheses.length > 0 && <Hypotheses hypotheses={hypotheses} />}
+      {critique && <Review critique={critique} />}
+    </div>
+  );
+}
+
+/** Every known cause was tested, so an operator can see why the others were dropped. */
+function Hypotheses({ hypotheses }: { hypotheses: Hypothesis[] }) {
+  const kept = hypotheses.filter((hypothesis) => hypothesis.verdict !== "ruled_out");
+  const dropped = hypotheses.filter((hypothesis) => hypothesis.verdict === "ruled_out");
+  return (
+    <div className="mt-7">
+      <h4 className="text-[17px] font-[640] tracking-[-0.015em]">Causes considered</h4>
+      <ul className="mt-2.5">
+        {kept.map((hypothesis) => (
+          <Cause key={hypothesis.code} hypothesis={hypothesis} />
+        ))}
+      </ul>
+      {dropped.length > 0 && (
+        <details>
+          <summary className="w-fit py-2 text-[15px] font-[600] text-mut hover:text-ink">{count(dropped.length, "cause")} ruled out</summary>
+          <ul>
+            {dropped.map((hypothesis) => (
+              <Cause key={hypothesis.code} hypothesis={hypothesis} />
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
+const VERDICTS = { leading: "Best match", possible: "Also fits", ruled_out: "Ruled out" } as const;
+
+function Cause({ hypothesis }: { hypothesis: Hypothesis }) {
+  const { verdict, signs_found: found, signs_needed: needed } = hypothesis;
+  return (
+    <li className="grid gap-x-5 border-t border-line py-2.5 text-[15px] leading-snug sm:grid-cols-[190px_minmax(0,1fr)_auto]">
+      <span>
+        <b className="font-[620]">{words(hypothesis.code)}</b>
+        <span className={`block text-[14px] ${verdict === "leading" ? "font-[600] text-critical" : "text-mut"}`}>{VERDICTS[verdict]}</span>
+      </span>
+      <span className="text-mut">{hypothesis.reason}</span>
+      <span className="flex items-center gap-1 self-start pt-1.5" aria-label={`${found} of ${needed} signs present`} role="img">
+        {Array.from({ length: needed }, (_, index) => (
+          <i key={index} className={`h-2 w-3.5 rounded-[2px] ${index < found ? "bg-ink" : "bg-[#dcd7ce]"}`} />
+        ))}
+      </span>
+    </li>
+  );
+}
+
+function Review({ critique }: { critique: Critique }) {
+  return (
+    <div className="mt-6">
+      <h4 className="text-[17px] font-[640] tracking-[-0.015em]">Checked before you saw it</h4>
+      {critique.rejected_answers > 0 && (
+        <p className="mt-1.5 text-[15px] text-warning">
+          {count(critique.rejected_answers, "answer")} from the model failed these checks and {critique.rejected_answers === 1 ? "was" : "were"} rejected.
+        </p>
+      )}
+      <ul className="mt-2.5 grid gap-x-8 gap-y-2.5 sm:grid-cols-2">
+        {critique.checks.map((check) => (
+          <li key={check.label} className={`flex gap-2.5 text-[15px] leading-snug ${check.passed ? "" : "text-critical"}`}>
+            <ToneIcon tone={check.passed ? "good" : "critical"} className={`mt-0.5 size-4 ${check.passed ? "text-good" : ""}`} />
+            <span>
+              <b className="font-[620]">{check.label}</b>
+              <span className="block text-[14px] text-mut">{check.detail}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -84,17 +167,34 @@ function RootCause({ result }: { result: Investigation }) {
 function Steps({ steps, live }: { steps: AgentStep[]; live: boolean }) {
   const list = (
     <ol className="space-y-3.5">
-      {steps.map((step) => (
+      {steps.map((step, index) => (
         <motion.li
-          key={step.agent}
+          key={`${step.agent}-${index}`}
           initial={live ? { opacity: 0, x: 18 } : false}
           animate={{ opacity: 1, x: 0 }}
           transition={{ duration: 0.26, ease: [0.2, 0.7, 0.2, 1] }}
           className="grid gap-x-5 sm:grid-cols-[150px_minmax(0,1fr)_auto]"
         >
-          <b className="text-[15px] font-[630]">{step.label}</b>
-          <span className="text-[15px] leading-[1.4] text-mut">{step.summary}</span>
-          <span className="label hidden text-mut sm:block">{step.duration_ms < 1 ? "<1" : Math.round(step.duration_ms)} ms</span>
+          <span>
+            <b className="block text-[15px] font-[630]">{step.label}</b>
+            {step.source === "gemini" && <span className="text-[13.5px] text-critical">Gemini</span>}
+          </span>
+          <span className="text-[15px] leading-[1.4] text-mut">
+            {step.summary}
+            {step.tool_calls?.length > 0 && (
+              <ul className="mt-2 space-y-2 border-l-2 border-line pl-3.5">
+                {step.tool_calls.map((call, position) => (
+                  <li key={position} className="text-[14px] leading-snug">
+                    <b className="font-[620] text-ink">{words(call.tool)}</b>{" "}
+                    <span className="label break-all">{Object.values(call.arguments).join(", ")}</span>
+                    {call.requested_by === "gemini" && " (asked by Gemini)"}
+                    <span className="block">{call.finding}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </span>
+          <span className="label hidden text-mut sm:block">{elapsed(step.duration_ms)}</span>
         </motion.li>
       ))}
     </ol>
@@ -102,7 +202,7 @@ function Steps({ steps, live }: { steps: AgentStep[]; live: boolean }) {
   if (live) return <div className="mt-6">{list}</div>;
   return (
     <details className="mt-6">
-      <summary className="w-fit text-[15px] font-[600] text-mut hover:text-ink">What each agent found</summary>
+      <summary className="w-fit text-[15px] font-[600] text-mut hover:text-ink">What each agent did</summary>
       <div className="mt-4">{list}</div>
     </details>
   );

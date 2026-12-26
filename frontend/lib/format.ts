@@ -1,4 +1,4 @@
-import type { Action, Amounts, Status } from "./types";
+import type { Action, Amounts, PriorityLevel, Status } from "./types";
 
 /** Fixed, so the server and the browser always render the same text. */
 const TIME_ZONE = process.env.NEXT_PUBLIC_TIME_ZONE ?? "Asia/Kolkata";
@@ -41,6 +41,7 @@ export function money(minor: number | null, currency: string | null, compact = f
   }).format(minor / 100);
 }
 
+/** "₹5,00,000 + $1,200". Compact, because it is always a total. */
 export function amounts(totals: Amounts): string {
   const each = Object.entries(totals).map(([currency, minor]) => money(minor, currency, true));
   return each.join(" + ") || "No amount";
@@ -64,7 +65,7 @@ export function count(n: number, noun: string): string {
   return `${n.toLocaleString("en-IN")} ${noun}${n === 1 ? "" : "s"}`;
 }
 
-const SPELLED_OUT: Record<string, string> = { db: "database", id: "ID", ref: "reference" };
+const SPELLED_OUT: Record<string, string> = { db: "database", id: "ID", ref: "reference", ack: "answer" };
 
 /** "NOT_POSTED" to "Not posted". */
 export function words(code: string): string {
@@ -104,6 +105,18 @@ export function mainAction(actions: Action[]): Action {
 
 export function actionSentence(actions: Action[]): string {
   return actions.map((action, i) => (i === 0 ? ACTIONS[action] : ACTIONS[action].toLowerCase())).join(", ");
+}
+
+const PRIORITIES: Record<PriorityLevel, string> = { high: "High", medium: "Medium", low: "Low", none: "None" };
+
+export function priorityLabel(level: PriorityLevel): string {
+  return PRIORITIES[level];
+}
+
+/** "8 ms", "1.4 s". Used for measured times. */
+export function elapsed(ms: number): string {
+  if (ms < 1) return "<1 ms";
+  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
 }
 
 const STATUSES: Record<Status, string> = {

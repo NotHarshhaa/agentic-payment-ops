@@ -2,7 +2,7 @@
   "uid": "payment-ops",
   "title": "Agentic Payment Ops",
   "schemaVersion": 41,
-  "version": 1,
+  "version": 2,
   "refresh": "10s",
   "time": {
     "from": "now-1h",
@@ -233,6 +233,62 @@
           "refId": "A",
           "expr": "sum by (route, status) (rate(payment_ops_http_requests_total[5m]))",
           "legendFormat": "{{route}} {{status}}"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Agent lookups per minute",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 23,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (tool, requested_by) (rate(payment_ops_tool_calls_total[5m])) * 60",
+          "legendFormat": "{{tool}}, asked by {{requested_by}}"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "Gemini tokens per minute",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 23,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (kind) (rate(payment_ops_llm_tokens_total[5m])) * 60",
+          "legendFormat": "{{kind}}"
         }
       ]
     }

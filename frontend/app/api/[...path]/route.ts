@@ -18,13 +18,13 @@ async function forward(request: Request, { params }: { params: Promise<{ path: s
       cache: "no-store",
       signal: request.signal,
     });
-    return new Response(upstream.body, {
-      status: upstream.status,
-      headers: {
-        "content-type": upstream.headers.get("content-type") ?? "application/json",
-        "cache-control": "no-cache, no-transform",
-      },
+    const headers = new Headers({
+      "content-type": upstream.headers.get("content-type") ?? "application/json",
+      "cache-control": "no-cache, no-transform",
     });
+    const download = upstream.headers.get("content-disposition");
+    if (download) headers.set("content-disposition", download);
+    return new Response(upstream.body, { status: upstream.status, headers });
   } catch {
     return Response.json({ detail: "The API is not reachable." }, { status: 502 });
   }

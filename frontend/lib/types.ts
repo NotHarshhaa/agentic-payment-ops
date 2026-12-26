@@ -17,6 +17,14 @@ export type Amounts = Record<string, number>;
 
 export type Source = "rules" | "gemini";
 
+export type PriorityLevel = "high" | "medium" | "low" | "none";
+
+export interface Priority {
+  level: PriorityLevel;
+  score: number;
+  factors: { label: string; points: number }[];
+}
+
 export interface CaseSummary {
   case_id: string;
   status: Status;
@@ -29,6 +37,8 @@ export interface CaseSummary {
   batch_id: string | null;
   incident_id: string | null;
   attempts: number;
+  cause: string;
+  priority: Priority;
   first_event_at: string;
 }
 
@@ -68,7 +78,21 @@ export interface Batch {
   total: number;
   attention: number;
   outcome: string;
+  finished: boolean;
   worker_crashed: boolean;
+  amounts_minor: Amounts;
+  priority: Partial<Record<PriorityLevel, number>>;
+}
+
+/** Payments that failed for the same reason. Shared ones point to their incident. */
+export interface FailureCluster {
+  cause: string;
+  scope: "infrastructure" | "transaction";
+  incident_id: string | null;
+  resource: string | null;
+  count: number;
+  amounts_minor: Amounts;
+  actions: Action[];
 }
 
 export interface Overview {
@@ -76,6 +100,10 @@ export interface Overview {
   event_count: number;
   case_count: number;
   attention_count: number;
+  counters: { total: number; exceptions: number; needs_verification: number; reconciled: number };
+  priority_counts: Partial<Record<PriorityLevel, number>>;
+  clusters: FailureCluster[];
+  reviewed_count: number;
   amounts_at_risk: Amounts;
   status_counts: Record<Status, number>;
   action_groups: ActionGroup[];
@@ -142,6 +170,31 @@ export interface AgentStep {
   summary: string;
   source: Source;
   duration_ms: number;
+  evidence_event_ids: string[];
+  tool_calls: ToolCall[];
+}
+
+export interface ToolCall {
+  tool: string;
+  arguments: Record<string, string>;
+  finding: string;
+  evidence_event_ids: string[];
+  requested_by: Source;
+}
+
+export interface Hypothesis {
+  code: string;
+  verdict: "leading" | "possible" | "ruled_out";
+  reason: string;
+  signs_found: number;
+  signs_needed: number;
+  evidence_event_ids: string[];
+}
+
+export interface Critique {
+  approved: boolean;
+  checks: { label: string; passed: boolean; detail: string }[];
+  rejected_answers: number;
 }
 
 export interface Investigation {
@@ -159,6 +212,9 @@ export interface Investigation {
     source: Source;
     rule_code: string | null;
   };
+  hypotheses: Hypothesis[];
+  critique: Critique | null;
+  verdict: Verdict;
   recommendation: {
     actions: Action[];
     rationale: string;
@@ -202,6 +258,8 @@ export interface CaseDetail {
     };
     reconciliation: Reconciliation;
     verdict: Verdict;
+    cause: string;
+    priority: Priority;
   };
   timeline: TimelineEntry[];
   links: { key: string; value: string; event_ids: string[]; services: string[] }[];
@@ -225,6 +283,126 @@ export interface AuditEntry {
   action: string;
   case_id: string | null;
   detail: Record<string, unknown>;
+}
+
+export type LiveScenario = "gateway_outage" | "database_exhaustion" | "duplicate_charge";
+
+export interface LiveRun {
+  scenario: LiveScenario;
+  started_at: string;
+  state: "running" | "finished" | "failed";
+  sent: number;
+  total: number;
+  payment_ids: string[];
+}
+
+export interface Pulse {
+  version: number;
+  live: LiveRun | null;
+}
+
+export interface Citation {
+  kind: "payment" | "incident" | "batch";
+  id: string;
+  label: string;
+  actions: Action[];
+}
+
+export interface CopilotAnswer {
+  answer: string;
+  citations: Citation[];
+  lookups: ToolCall[];
+  source: Source;
+  note: string | null;
+  suggestions: string[];
+}
+
+export interface ImportReport {
+  records: number;
+  events: number;
+  added: number;
+  problems: { record: number; reason: string }[];
+  notes: string[];
+  payments: CaseSummary[];
+}
+
+export interface SimulationRequest {
+  processor: "accepted" | "declined" | "temporary_decline" | "unreachable" | "no_answer" | "conflicting" | "not_sent";
+  timed_out: boolean;
+  ledger: "posted" | "failed" | "missing";
+  database_error: boolean;
+  failed_attempts_before: number;
+  idempotency_key: "reused" | "changed" | "missing";
+  outage_open: boolean;
+  retry_forbidden: boolean;
+  amount_minor: number;
+  model_says: Action[];
+}
+
+export interface SimulationResult {
+  case: CaseDetail["case"];
+  timeline: TimelineEntry[];
+  investigation: Investigation;
+  model_says: Action[];
+  final_actions: Action[];
+  overridden: boolean;
+}
+
+export interface Policy {
+  version: string;
+  max_attempts: number;
+  retryable_reason_codes: string[];
+  retry_amount_ceiling_minor: Amounts;
+  acknowledgement_grace_seconds: number;
+  ledger_grace_seconds: number;
+  settlement_sla_hours: number;
+  duplicate_window_minutes: number;
+}
+
+export interface EvaluationReport {
+  ran_at: string;
+  seconds: number;
+  policy_version: string;
+  seed: number;
+  reasoning: string;
+  payments: number;
+  events: number;
+  actions_correct: number;
+  problems: number;
+  causes_correct: number;
+  citations: number;
+  citations_valid: number;
+  unsafe_retries: number;
+  retries_expected: number;
+  retries_found: number;
+  shared_correct: number;
+  median_ms: number;
+  p95_ms: number;
+  scenarios: { scenario: string; payments: number; actions_correct: number; causes_correct: number; expected_actions: Action[] }[];
+  log_loss: { dropped_percent: number; payments: number; actions_correct: number; unsafe_retries: number }[];
+  comparison: {
+    strategy: string;
+    rule: string;
+    retried: number;
+    double_charges: number;
+    unknown_outcomes: number;
+    double_charged_minor: Amounts;
+  }[];
+  attacks: { name: string; attempt: string; stopped_by: string; payments: number; breaches: number }[];
+  answers: { question: string; holds: boolean; measured: string }[];
+}
+
+export interface EvaluationData {
+  report: EvaluationReport | null;
+  pilot: {
+    investigations: number;
+    payments_investigated: number;
+    median_ms: number | null;
+    p95_ms: number | null;
+    exceptions: number;
+    reviewed: number;
+    backlog: number;
+  };
 }
 
 export interface Health {

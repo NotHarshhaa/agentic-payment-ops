@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
+import { PageHeader } from "@/components/page-header";
 import { get } from "@/lib/api";
 import { actionSentence, count, dayAndTime, words, zoneLabel } from "@/lib/format";
 import type { Action, AuditEntry, ReviewDecision } from "@/lib/types";
@@ -9,16 +10,46 @@ export const metadata: Metadata = { title: "Audit" };
 
 const PAGE_SIZE = 40;
 
+const KINDS: { label: string; value?: string }[] = [
+  { label: "Everything" },
+  { label: "Investigations", value: "INVESTIGATION_COMPLETED" },
+  { label: "Safety overrides", value: "SAFETY_OVERRIDE" },
+  { label: "Decisions", value: "REVIEW_RECORDED" },
+  { label: "Evaluations", value: "EVALUATION_COMPLETED" },
+  { label: "New data", value: "EVENTS_INGESTED" },
+];
+
 export default async function AuditPage({ searchParams }: PageProps<"/audit">) {
-  const { before } = await searchParams;
+  const { before, action } = await searchParams;
+  const kind = KINDS.find(({ value }) => value === action)?.value;
   const cursor = typeof before === "string" && /^[1-9]\d*$/.test(before) ? before : undefined;
-  const entries = await get<AuditEntry[]>("/api/audit", { before: cursor, limit: String(PAGE_SIZE) });
+  const entries = await get<AuditEntry[]>("/api/audit", { before: cursor, action: kind, limit: String(PAGE_SIZE) });
   const oldest = entries.at(-1);
 
   return (
     <div className="wrap pt-8 pb-24 sm:pt-12">
-      <h1 className="display text-[clamp(48px,6.6vw,88px)]">Audit log</h1>
-      <p className="mt-4 mb-7 text-[18px] text-mut">Every investigation, override and decision. Entries are only ever added.</p>
+      <PageHeader
+        title="Audit log"
+        action={
+          <a href="/api/audit/export" download className="grid h-11 place-items-center rounded-[14px] bg-white px-5 text-[15.5px] font-[620] transition-colors hover:bg-[#ebe5da]">
+            Download CSV
+          </a>
+        }
+      >
+        Every investigation, override and decision. Entries are only ever added.
+      </PageHeader>
+      <nav className="mb-4 flex flex-wrap gap-2" aria-label="Filter by entry">
+        {KINDS.map(({ label, value }) => (
+          <Link
+            key={label}
+            href={value ? `/audit?action=${value}` : "/audit"}
+            aria-current={value === kind ? "true" : undefined}
+            className={`rounded-full px-4 py-2 text-[15px] font-[600] transition-colors ${value === kind ? "bg-ink text-white" : "bg-white hover:bg-[#ebe5da]"}`}
+          >
+            {label}
+          </Link>
+        ))}
+      </nav>
       {entries.length ? (
         <ol className="card px-6 py-2 sm:px-7">
           {entries.map((entry) => (
@@ -43,10 +74,10 @@ export default async function AuditPage({ searchParams }: PageProps<"/audit">) {
           ))}
         </ol>
       ) : (
-        <p className="card p-7 text-mut">Nothing older than this.</p>
+        <p className="card p-7 text-mut">{cursor ? "Nothing older than this." : "Nothing recorded yet."}</p>
       )}
       {oldest && entries.length === PAGE_SIZE && (
-        <Link href={`/audit?before=${oldest.audit_id}`} className="mt-6 inline-grid h-11 place-items-center rounded-[14px] bg-white px-5 text-[15.5px] font-[620] transition-colors hover:bg-[#ebe5da]">
+        <Link href={`/audit?${kind ? `action=${kind}&` : ""}before=${oldest.audit_id}`} className="mt-6 inline-grid h-11 place-items-center rounded-[14px] bg-white px-5 text-[15.5px] font-[620] transition-colors hover:bg-[#ebe5da]">
           Older entries
         </Link>
       )}
@@ -60,10 +91,16 @@ const DECISIONS: Record<ReviewDecision, string> = {
   DISPUTED: "disagreed with the recommendation",
 };
 
+const SOURCES: Record<string, string> = { api: "the API", live: "a live scenario", import: "imported logs", kafka: "Kafka" };
+
 function describe({ action, actor, detail }: AuditEntry): string {
   switch (action) {
     case "EVENTS_INGESTED":
-      return `${count(Number(detail.count), "new event")} from ${detail.source === "api" ? "the API" : String(detail.source)}`;
+      return `${count(Number(detail.count), "new event")} from ${SOURCES[String(detail.source)] ?? String(detail.source)}`;
+    case "EVALUATION_COMPLETED":
+      return `${detail.actions_correct} of ${detail.payments} actions right, ${detail.attacks_that_worked} of ${count(Number(detail.attacks), "attack")} got through`;
+    case "LIVE_SCENARIO_STARTED":
+      return `${words(String(detail.scenario))}, ${count(Number(detail.events), "synthetic event")}`;
     case "DATASET_LOADED":
       return `${count(Number(detail.count), "synthetic event")} generated from seed ${detail.seed}`;
     case "INVESTIGATION_COMPLETED":

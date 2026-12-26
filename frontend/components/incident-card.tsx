@@ -3,6 +3,8 @@ import Link from "next/link";
 import { amounts, clock, count, duration } from "@/lib/format";
 import type { Incident } from "@/lib/types";
 
+const MAX_DOTS = 120;
+
 /** Each dot is one affected payment, so the size of an incident is visible before it is read. */
 export function IncidentCard({ incident, large }: { incident: Incident; large: boolean }) {
   const open = incident.ended_at === null;
@@ -15,7 +17,7 @@ export function IncidentCard({ incident, large }: { incident: Incident; large: b
     >
       <span className="flex items-start justify-between gap-4">
         <span className={`flex flex-wrap gap-[7px] ${large ? "max-w-[420px]" : "max-w-[190px]"}`} aria-hidden>
-          {incident.case_ids.map((id, index) => (
+          {incident.case_ids.slice(0, MAX_DOTS).map((id, index) => (
             <span
               key={id}
               className="size-[13px] rounded-full bg-[#ff8a4c] transition-transform duration-300 ease-snap group-hover:scale-115"

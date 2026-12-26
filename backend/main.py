@@ -53,6 +53,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             yield
         finally:
+            await operations.live.stop()
             if consumer:
                 consumer.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -67,7 +68,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title="Agentic Payment Ops",
         description="Investigates synthetic payment failures. It never executes payments, refunds or ledger entries.",
-        version="0.1.0",
+        version="0.2.0",
         lifespan=lifespan,
     )
     app.include_router(router)

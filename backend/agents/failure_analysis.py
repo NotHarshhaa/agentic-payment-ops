@@ -1,9 +1,10 @@
 """Failure Analysis Agent: works out each system's state, and whether the failure is shared."""
 
-from backend.agents.base import AgentResult, plural
+from backend.agents.base import AgentResult
 from backend.domain import CaseStatus, RootCause, RootCauseCode
 from backend.reconciliation.engine import classify, reconcile
 from backend.reconciliation.snapshot import build_snapshot
+from backend.text import plural
 from backend.workflows.state import InvestigationContext, InvestigationState
 
 _FINDINGS = {

@@ -1,7 +1,8 @@
 """Event Correlation Agent: finds every event that belongs to the payment."""
 
-from backend.agents.base import AgentResult, plural
+from backend.agents.base import AgentResult
 from backend.correlation.engine import correlate
+from backend.text import plural
 from backend.workflows.state import InvestigationContext, InvestigationState
 
 

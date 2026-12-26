@@ -11,5 +11,6 @@
 **/*.db-shm
 **/*.db-wal
 data/synthetic/events.json
+data/synthetic/out
 docs
 tests

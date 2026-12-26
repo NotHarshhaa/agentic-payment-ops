@@ -1,7 +1,8 @@
 """Timeline Reconstruction Agent: puts the payment's events in order, with incident context."""
 
-from backend.agents.base import AgentResult, plural
+from backend.agents.base import AgentResult
 from backend.correlation.timeline import reconstruct
+from backend.text import plural
 from backend.workflows.state import InvestigationContext, InvestigationState
 
 

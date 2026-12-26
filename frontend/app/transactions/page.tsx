@@ -2,10 +2,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { Filters } from "@/components/filters";
+import { PageHeader } from "@/components/page-header";
 import { PaymentTable } from "@/components/payment-table";
+import { TextLink } from "@/components/text-link";
 import { get } from "@/lib/api";
 import { filterHref, parseFilters } from "@/lib/filters";
-import { count } from "@/lib/format";
+import { count, words } from "@/lib/format";
 import type { CasePage } from "@/lib/types";
 
 export const metadata: Metadata = { title: "Payments" };
@@ -23,6 +25,9 @@ export default async function PaymentsPage({ searchParams }: PageProps<"/transac
     status: values.status,
     incident_id: values.incident,
     batch_id: values.batch,
+    cause: values.cause,
+    priority: values.priority,
+    order: values.order,
     q: values.q,
     limit: String(PAGE_SIZE),
     offset: String((page - 1) * PAGE_SIZE),
@@ -32,19 +37,18 @@ export default async function PaymentsPage({ searchParams }: PageProps<"/transac
 
   return (
     <div className="wrap pt-8 pb-24 sm:pt-12">
-      <h1 className="display text-[clamp(48px,6.6vw,88px)]">Payments</h1>
-      <p className="mt-4 mb-7 text-[18px] text-mut" role="status">
-        {count(result.total, "payment")}
-        {scope && ` in ${scope}`}
-        {Object.values(values).some(Boolean) && (
-          <>
-            .{" "}
-            <Link href="/transactions" className="font-[600] text-ink underline decoration-2 decoration-black/20 underline-offset-4 hover:decoration-hot">
-              Clear filters
-            </Link>
-          </>
-        )}
-      </p>
+      <PageHeader title="Payments">
+        <p role="status">
+          {count(result.total, "payment")}
+          {scope && ` in ${scope}`}
+          {values.cause && `, cause: ${words(values.cause).toLowerCase()}`}
+          {Object.values(values).some(Boolean) && (
+            <>
+              . <TextLink href="/transactions">Clear filters</TextLink>
+            </>
+          )}
+        </p>
+      </PageHeader>
       <Filters key={values.q} values={values} />
       <div className="mt-5">
         {result.items.length ? (
@@ -56,13 +60,13 @@ export default async function PaymentsPage({ searchParams }: PageProps<"/transac
       {pages > 1 && (
         <nav className="mt-6 flex items-center justify-between text-[15.5px]" aria-label="Pages">
           <PageLink href={filterHref({ ...values, page: String(page - 1) })} enabled={page > 1}>
-            Newer
+            Previous
           </PageLink>
           <span className="text-mut tabular-nums">
             Page {page} of {pages}
           </span>
           <PageLink href={filterHref({ ...values, page: String(page + 1) })} enabled={page < pages}>
-            Older
+            Next
           </PageLink>
         </nav>
       )}

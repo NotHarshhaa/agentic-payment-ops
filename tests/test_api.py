@@ -37,6 +37,9 @@ def test_overview_adds_up(client):
     assert body["amounts_at_risk"]["INR"] == sum(g["amounts_minor"]["INR"] for g in body["action_groups"])
     assert len(body["incidents"]) == 4
     assert len(body["volume"]) == 24
+    assert body["counters"]["exceptions"] == body["attention_count"] == sum(body["priority_counts"].values())
+    assert sum(cluster["count"] for cluster in body["clusters"]) == body["attention_count"]
+    assert {c["incident_id"] for c in body["clusters"] if c["incident_id"]} == {i["incident_id"] for i in body["incidents"]}
 
 
 def test_filters(client):
@@ -51,9 +54,17 @@ def test_filters(client):
     assert total(status="CONFLICTING", needs_attention=False) == 0
 
 
+def test_the_queue_puts_the_most_urgent_first(client):
+    params = {"needs_attention": True, "order": "priority", "limit": 200}
+    items = client.get("/api/transactions", params=params).json()["items"]
+    scores = [item["priority"]["score"] for item in items]
+    assert scores == sorted(scores, reverse=True)
+    assert all(item["priority"]["score"] == sum(f["points"] for f in item["priority"]["factors"]) for item in items)
+
+
 def test_investigation_streams_steps_then_the_saved_result(client):
     messages = stream(client, "TXN-500000")
-    assert Counter(m["type"] for m in messages) == {"step": 8, "investigation": 1}
+    assert Counter(m["type"] for m in messages) == {"step": 10, "investigation": 1}
     result = messages[-1]["investigation"]
     assert result["recommendation"]["actions"] == ["DO_NOT_RETRY", "RECONCILE"]
 

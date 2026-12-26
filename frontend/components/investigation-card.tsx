@@ -78,8 +78,9 @@ export function InvestigationCard({ exampleId }: { exampleId: string | null }) {
           <motion.div key="steps" {...slide} className="mt-5">
             <h2 className="title text-[30px] sm:text-[33px]">{run.phase === "failed" ? "No result" : run.caseId}</h2>
             <ol className="mt-4 min-h-[13.5rem] space-y-3">
-              {run.steps.slice(-3).map((step) => (
-                <motion.li key={step.agent} {...slide}>
+              {run.steps.slice(-3).map((step, index) => (
+                // Counted from the start, because an agent can run twice.
+                <motion.li key={Math.max(0, run.steps.length - 3) + index} {...slide}>
                   <p className="text-[15.5px] font-[640] tracking-[-0.012em]">{step.label}</p>
                   <p className="text-[15px] leading-[1.35] text-mut">{step.summary}</p>
                 </motion.li>

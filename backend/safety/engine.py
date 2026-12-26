@@ -67,7 +67,7 @@ def _decide(
     if not failed:
         return [RETRY], "Every attempt is confirmed not to have charged the customer, and policy allows another."
     if case.status is CaseStatus.CONFLICTING:
-        return [DO_NOT_RETRY, ESCALATE], "The processor reported both an acceptance and a rejection for the same charge."
+        return [HOLD, ESCALATE], "The processor reported both an acceptance and a rejection for the same charge."
     if "state_transitions" in failed:
         return [DO_NOT_RETRY, ESCALATE], "The records show a state change that should not be possible."
     if case.status is CaseStatus.DUPLICATE:

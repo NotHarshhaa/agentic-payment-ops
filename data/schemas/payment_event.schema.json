@@ -24,7 +24,8 @@
         "LEDGER_POSTED",
         "LEDGER_POST_FAILED",
         "SETTLEMENT_PENDING",
-        "SETTLEMENT_SETTLED"
+        "SETTLEMENT_SETTLED",
+        "POLICY_RECORDED"
       ],
       "title": "EventType",
       "type": "string"
@@ -37,7 +38,8 @@
         "batch-processor",
         "database",
         "ledger",
-        "settlement"
+        "settlement",
+        "safety-policy"
       ],
       "title": "Service",
       "type": "string"
@@ -224,6 +226,31 @@
       "maxLength": 500,
       "title": "Message",
       "type": "string"
+    },
+    "retry_allowed": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Retry Allowed"
+    },
+    "retry_limit": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Retry Limit"
     },
     "synthetic": {
       "const": true,

@@ -1,3 +1,5 @@
+import { elapsed } from "@/lib/format";
+
 import type { Run } from "./use-investigation";
 
 /** Every step of the workflow, in order. Must match backend/workflows/investigation_graph.py. */
@@ -5,8 +7,10 @@ const STEPS = [
   "event_correlation",
   "timeline_reconstruction",
   "failure_analysis",
-  "root_cause_analysis",
   "reconciliation_analysis",
+  "evidence_investigation",
+  "root_cause_analysis",
+  "evidence_critic",
   "safety_engine",
   "recovery_recommendation",
   "safety_enforcement",
@@ -33,7 +37,7 @@ export function Progress({ run }: { run: Run }) {
         <span>
           {run.phase === "idle" && "Not started"}
           {run.phase === "running" && `Step ${Math.min(running + 1, STEPS.length)} of ${STEPS.length}`}
-          {run.phase === "done" && `Finished in ${(run.result.duration_ms / 1000).toFixed(2)} s`}
+          {run.phase === "done" && `Finished in ${elapsed(run.result.duration_ms)}`}
           {run.phase === "failed" && "Stopped"}
         </span>
         <span>{skipped ? `${finished.size} done, ${skipped} not needed` : `${finished.size} of ${STEPS.length} done`}</span>

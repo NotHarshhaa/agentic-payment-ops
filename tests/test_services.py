@@ -1,12 +1,18 @@
 import asyncio
 import json
+from datetime import timedelta
 
 import pytest
+from sqlalchemy import text
 
+from backend.agents.tools import MemorySource
+from backend.assessment import assess
 from backend.config import PROJECT_ROOT, Settings
 from backend.domain import PaymentEvent
 from backend.services.coordination import Busy, MemoryCoordinator
+from backend.services.database import create_engine, create_tables
 from backend.services.kafka_consumer import parse_messages
+from backend.services.repository import Repository
 from data.synthetic.generator import SyntheticGenerator
 from tests.conftest import NOW
 
@@ -49,3 +55,38 @@ def test_generator_is_deterministic_and_never_writes_the_future():
 def test_published_event_schema_is_current():
     published = json.loads((PROJECT_ROOT / "data/schemas/payment_event.schema.json").read_text(encoding="utf-8"))
     assert published == PaymentEvent.model_json_schema(), "Regenerate it: see docs/architecture.md"
+
+
+async def test_an_older_read_model_is_replaced_and_events_are_kept(tmp_path):
+    engine = create_engine(f"sqlite+aiosqlite:///{(tmp_path / 'old.db').as_posix()}")
+    await create_tables(engine)
+    repository = Repository(engine)
+    await repository.add_events(SyntheticGenerator(seed=3, anchor=NOW).generate("batch"))
+    async with engine.begin() as connection:
+        await connection.execute(text("DROP TABLE cases"))
+        await connection.execute(text("CREATE TABLE cases (case_id VARCHAR PRIMARY KEY, status VARCHAR)"))
+    await create_tables(engine)
+    assert await repository.case_facts() == []
+    assert await repository.count_events() > 100
+    await engine.dispose()
+
+
+async def test_database_lookups_match_the_in_memory_ones(tmp_path, policy):
+    """Evaluation reads from memory and the live app from the database, so both must see the same evidence."""
+    events = SyntheticGenerator(seed=3, anchor=NOW).generate("batch")
+    result = assess(events, policy, NOW)
+    engine = create_engine(f"sqlite+aiosqlite:///{(tmp_path / 'same.db').as_posix()}")
+    await create_tables(engine)
+    stored, memory = Repository(engine), MemorySource(events, result.cases, result.incidents)
+    await stored.add_events(events)
+    window = (NOW - timedelta(minutes=95), NOW - timedelta(minutes=90))
+
+    def ids(found):
+        return {event.event_id for event in found}
+
+    reference = result.cases[0].snapshot.accepted_refs[0]
+    assert ids(await stored.events_with_identifier(reference)) == ids(await memory.events_with_identifier(reference)) != set()
+    assert ids(await stored.resource_events(*window)) == ids(await memory.resource_events(*window)) != set()
+    assert ids(await stored.batch_log("BATCH-001")) == ids(await memory.batch_log("BATCH-001")) != set()
+    assert ids(await stored.infrastructure_events(*window)) == ids(await memory.infrastructure_events(*window)) != set()
+    await engine.dispose()

@@ -6,11 +6,12 @@ from backend.safety.policy import RecoveryPolicy
 
 def check_retry_limit(snapshot: TransactionSnapshot, policy: RecoveryPolicy) -> SafetyCheck:
     used = len(snapshot.attempts)
+    limit = policy.max_attempts if snapshot.retry_limit is None else min(policy.max_attempts, snapshot.retry_limit)
     return SafetyCheck(
         rule="retry_limit",
         label="Retry limit",
-        passed=used < policy.max_attempts,
-        detail=f"{used} of {policy.max_attempts} attempts used.",
+        passed=used < limit,
+        detail=f"{used} of {limit} attempts used.",
     )
 
 
@@ -27,6 +28,8 @@ def check_recovery_policy(
     final = [reason for reason in reasons if reason not in policy.retryable_reason_codes]
     if snapshot.captured:
         passed, detail = False, "The charge went through, so there is nothing to retry."
+    elif snapshot.retry_forbidden:
+        passed, detail = False, "This payment's own policy record forbids a retry."
     elif incident and incident.is_open:
         passed, detail = False, f"{incident.title} on {incident.resource} is still open."
     elif final or not reasons:

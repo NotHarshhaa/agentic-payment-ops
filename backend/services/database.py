@@ -2,7 +2,19 @@
 
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Integer, String, Text, TypeDecorator, event
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    Connection,
+    DateTime,
+    Integer,
+    String,
+    Text,
+    TypeDecorator,
+    event,
+    inspect,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -52,6 +64,10 @@ class CaseRow(Base):
     merchant_id: Mapped[str | None] = mapped_column(String(64))
     batch_id: Mapped[str | None] = mapped_column(String(64), index=True)
     incident_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    cause: Mapped[str] = mapped_column(String(48), index=True)
+    cause_scope: Mapped[str] = mapped_column(String(16))
+    priority: Mapped[str] = mapped_column(String(8), index=True)
+    priority_score: Mapped[int] = mapped_column(Integer, index=True)
     first_event_at: Mapped[datetime] = mapped_column(UtcDateTime, index=True)
     last_event_at: Mapped[datetime] = mapped_column(UtcDateTime)
     search_text: Mapped[str] = mapped_column(Text)
@@ -84,6 +100,14 @@ class ReviewRow(Base):
     body: Mapped[dict] = mapped_column(Json)
 
 
+class EvaluationRow(Base):
+    __tablename__ = "evaluations"
+
+    evaluation_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    policy_version: Mapped[str] = mapped_column(String(32), index=True)
+    body: Mapped[dict] = mapped_column(Json)
+
+
 class AuditRow(Base):
     """Append-only. Nothing in the application updates or deletes these rows."""
 
@@ -111,6 +135,21 @@ def create_engine(database_url: str) -> AsyncEngine:
     return engine
 
 
+#: Tables computed from the event log. They are rebuilt on every start, so they can be recreated freely.
+_DERIVED = (CaseRow.__table__, IncidentRow.__table__)
+
+
 async def create_tables(engine: AsyncEngine) -> None:
+    """Create missing tables, and replace a derived table whose columns have changed since it was made."""
+
+    def prepare(connection: Connection) -> None:
+        existing = inspect(connection)
+        for table in _DERIVED:
+            if existing.has_table(table.name):
+                columns = {column["name"] for column in existing.get_columns(table.name)}
+                if columns != set(table.columns.keys()):
+                    table.drop(connection)
+        Base.metadata.create_all(connection)
+
     async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+        await connection.run_sync(prepare)

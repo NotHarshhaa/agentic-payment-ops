@@ -1,9 +1,11 @@
 """Request and response shapes that are not domain objects themselves."""
 
+from datetime import date
 from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, Field
 
+from backend.agents.copilot import Turn
 from backend.domain import (
     Case,
     CaseStatus,
@@ -11,11 +13,17 @@ from backend.domain import (
     Incident,
     Investigation,
     PaymentEvent,
+    Priority,
     RecoveryAction,
     Review,
     ReviewDecision,
+    RootCauseCode,
     TimelineEntry,
 )
+from backend.evaluation.report import EvaluationReport
+from backend.services.live import LiveRun
+from backend.services.log_import import ImportProblem
+from data.synthetic.generator import Dataset, Scenario
 
 
 class ComponentHealth(BaseModel):
@@ -43,6 +51,8 @@ class CaseSummary(BaseModel):
     batch_id: str | None
     incident_id: str | None
     attempts: int
+    cause: RootCauseCode
+    priority: Priority
     first_event_at: AwareDatetime
 
     @classmethod
@@ -59,6 +69,8 @@ class CaseSummary(BaseModel):
             batch_id=case.batch_id,
             incident_id=case.incident_id,
             attempts=len(case.snapshot.attempts),
+            cause=case.cause,
+            priority=case.priority,
             first_event_at=case.snapshot.first_event_at,
         )
 
@@ -92,13 +104,35 @@ class VolumeBucket(BaseModel):
     attention: int
 
 
+class FailureCluster(BaseModel):
+    """Payments that failed for the same reason. Shared ones point to their incident."""
+
+    cause: RootCauseCode
+    scope: Literal["infrastructure", "transaction"]
+    incident_id: str | None
+    resource: str | None
+    count: int
+    amounts_minor: dict[str, int]
+    actions: list[RecoveryAction]
+
+
+class Counters(BaseModel):
+    total: int
+    exceptions: int
+    needs_verification: int
+    reconciled: int
+
+
 class BatchSummary(BaseModel):
     batch_id: str
     started_at: AwareDatetime
     total: int
     attention: int
     outcome: str
+    finished: bool
     worker_crashed: bool
+    amounts_minor: dict[str, int]
+    priority: dict[str, int]
 
 
 class Overview(BaseModel):
@@ -106,6 +140,10 @@ class Overview(BaseModel):
     event_count: int
     case_count: int
     attention_count: int
+    counters: Counters
+    priority_counts: dict[str, int]
+    clusters: list[FailureCluster]
+    reviewed_count: int
     amounts_at_risk: dict[str, int]
     status_counts: dict[CaseStatus, int]
     action_groups: list[ActionGroup]
@@ -133,6 +171,58 @@ class IngestResult(BaseModel):
 
 class DatasetRequest(BaseModel):
     seed: int | None = Field(default=None, ge=0, le=2**31 - 1)
+    dataset: Dataset = "day"
+
+
+class LiveRequest(BaseModel):
+    scenario: Scenario
+
+
+class Pulse(BaseModel):
+    """Small enough to poll. `version` changes whenever the data does."""
+
+    version: int
+    live: LiveRun | None
+
+
+class ImportRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=4_000_000)
+    #: Used for records that give a time of day without a date.
+    on: date | None = None
+    #: The person importing must state that the logs are synthetic.
+    synthetic: Literal[True]
+
+
+class ImportReport(BaseModel):
+    records: int
+    events: int
+    added: int
+    problems: list[ImportProblem]
+    notes: list[str]
+    #: How the imported payments look on their own, before they join the rest of the log.
+    payments: list[CaseSummary]
+
+
+class Question(BaseModel):
+    question: str = Field(min_length=1, max_length=500, pattern=r"\S")
+    history: list[Turn] = Field(default=[], max_length=20)
+
+
+class Pilot(BaseModel):
+    """What has been measured on this installation. Nothing here is an estimate."""
+
+    investigations: int
+    payments_investigated: int
+    median_ms: float | None
+    p95_ms: float | None
+    exceptions: int
+    reviewed: int
+    backlog: int
+
+
+class EvaluationPage(BaseModel):
+    report: EvaluationReport | None
+    pilot: Pilot
 
 
 class ReviewRequest(BaseModel):

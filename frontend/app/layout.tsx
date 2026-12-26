@@ -5,6 +5,7 @@ import "./globals.css";
 import { MotionConfig } from "motion/react";
 import type { Metadata, Viewport } from "next";
 
+import { LiveProvider } from "@/components/live";
 import { Nav } from "@/components/nav";
 import { BACKEND_URL } from "@/lib/api";
 import type { Health } from "@/lib/types";
@@ -30,8 +31,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     <html lang="en">
       <body>
         <MotionConfig reducedMotion="user">
-          <Nav reasoning={await reasoning()} />
-          <main>{children}</main>
+          <LiveProvider>
+            <Nav reasoning={await reasoning()} />
+            <main>{children}</main>
+          </LiveProvider>
         </MotionConfig>
       </body>
     </html>

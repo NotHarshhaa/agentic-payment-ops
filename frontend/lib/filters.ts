@@ -1,10 +1,13 @@
 import { mainAction } from "./format";
-import type { Action, Status } from "./types";
+import type { Action, PriorityLevel, Status } from "./types";
 
 export const FILTER_ACTIONS: Action[] = ["RECONCILE", "RETRY", "HOLD_FOR_VERIFICATION", "ESCALATE"];
 export const FILTER_STATUSES: Status[] = [
   "INCONSISTENT", "FAILED", "UNCERTAIN", "DUPLICATE", "CONFLICTING", "DECLINED", "IN_FLIGHT", "COMPLETED",
 ];
+
+export const FILTER_PRIORITIES: PriorityLevel[] = ["high", "medium", "low"];
+export const FILTER_ORDERS = ["priority", "newest", "amount"] as const;
 
 export interface FilterValues {
   view?: string;
@@ -12,6 +15,9 @@ export interface FilterValues {
   status?: string;
   incident?: string;
   batch?: string;
+  cause?: string;
+  priority?: string;
+  order?: string;
   q?: string;
 }
 
@@ -25,6 +31,9 @@ export function parseFilters(params: Record<string, string | string[] | undefine
     status: known("status", FILTER_STATUSES),
     incident: one("incident"),
     batch: one("batch"),
+    cause: one("cause")?.match(/^[A-Z_]{1,48}$/)?.[0],
+    priority: known("priority", FILTER_PRIORITIES),
+    order: known("order", [...FILTER_ORDERS]),
     q: one("q")?.slice(0, 128),
   };
 }

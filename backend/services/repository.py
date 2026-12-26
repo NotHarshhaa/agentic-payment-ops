@@ -2,11 +2,11 @@
 
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from itertools import islice
-from typing import TypeVar
+from typing import Literal, TypeVar
 
-from sqlalchemy import delete, func, insert, select, text
+from sqlalchemy import delete, func, insert, or_, select, text
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -21,10 +21,13 @@ from backend.domain import (
     PaymentEvent,
     RecoveryAction,
     Review,
+    RootCauseCode,
 )
+from backend.evaluation.report import EvaluationReport
 from backend.services.database import (
     AuditRow,
     CaseRow,
+    EvaluationRow,
     EventRow,
     IncidentRow,
     InvestigationRow,
@@ -51,7 +54,17 @@ class CaseFilter:
     needs_attention: bool | None = None
     incident_id: str | None = None
     batch_id: str | None = None
+    cause: RootCauseCode | None = None
+    priority: str | None = None
     query: str | None = None
+
+
+_ORDERS = {
+    "newest": (CaseRow.first_event_at.desc(),),
+    "priority": (CaseRow.priority_score.desc(), CaseRow.amount_minor.desc().nulls_last()),
+    "amount": (CaseRow.amount_minor.desc().nulls_last(),),
+}
+Order = Literal["newest", "priority", "amount"]
 
 
 class Repository:
@@ -112,6 +125,29 @@ class Repository:
         async with self._session() as session:
             return [PaymentEvent.model_validate(body) for body in await session.scalars(statement)]
 
+    async def events_with_identifier(self, value: str) -> list[PaymentEvent]:
+        """Every event that carries this transaction, trace, batch, idempotency or processor ID."""
+        columns = ("transaction_id", "trace_id", "idempotency_key", "processor_ref", "batch_id")
+        matches = or_(*(EventRow.body[column].as_string() == value for column in columns))
+        return await self._events_where(matches)
+
+    async def resource_events(self, start: datetime, end: datetime) -> list[PaymentEvent]:
+        """Events near a moment that name a shared resource, such as a gateway or database."""
+        return await self._events_where(
+            EventRow.timestamp.between(start, end), EventRow.body["resource"].as_string().is_not(None)
+        )
+
+    async def batch_log(self, batch_id: str) -> list[PaymentEvent]:
+        kinds = [kind.value for kind in INFRASTRUCTURE_EVENTS]
+        return await self._events_where(
+            EventRow.event_type.in_(kinds), EventRow.body["batch_id"].as_string() == batch_id
+        )
+
+    async def _events_where(self, *conditions) -> list[PaymentEvent]:
+        statement = select(EventRow.body).where(*conditions).order_by(EventRow.timestamp, EventRow.event_id)
+        async with self._session() as session:
+            return [PaymentEvent.model_validate(body) for body in await session.scalars(statement)]
+
     async def batch_events(self) -> list[PaymentEvent]:
         kinds = [EventType.BATCH_STARTED.value, EventType.BATCH_FINISHED.value, EventType.BATCH_WORKER_CRASHED.value]
         statement = select(EventRow.body).where(EventRow.event_type.in_(kinds)).order_by(EventRow.timestamp)
@@ -147,7 +183,9 @@ class Repository:
             row = await session.get(CaseRow, case_id)
             return Case.model_validate(row.body) if row else None
 
-    async def list_cases(self, where: CaseFilter, *, limit: int, offset: int) -> tuple[list[Case], int]:
+    async def list_cases(
+        self, where: CaseFilter, *, limit: int, offset: int, order: Order = "newest"
+    ) -> tuple[list[Case], int]:
         conditions = []
         if where.status:
             conditions.append(CaseRow.status == where.status.value)
@@ -160,6 +198,10 @@ class Repository:
             conditions.append(CaseRow.incident_id == where.incident_id)
         if where.batch_id:
             conditions.append(CaseRow.batch_id == where.batch_id)
+        if where.cause:
+            conditions.append(CaseRow.cause == where.cause.value)
+        if where.priority:
+            conditions.append(CaseRow.priority == where.priority)
         if where.query and where.query.strip():
             conditions.append(CaseRow.search_text.contains(where.query.strip().lower(), autoescape=True))
 
@@ -168,7 +210,7 @@ class Repository:
             bodies = await session.scalars(
                 select(CaseRow.body)
                 .where(*conditions)
-                .order_by(CaseRow.first_event_at.desc(), CaseRow.case_id)
+                .order_by(*_ORDERS[order], CaseRow.first_event_at.desc(), CaseRow.case_id)
                 .limit(limit)
                 .offset(offset)
             )
@@ -178,7 +220,8 @@ class Repository:
         """Every case without its body, for totals."""
         columns = (
             CaseRow.case_id, CaseRow.status, CaseRow.needs_attention, CaseRow.actions, CaseRow.amount_minor,
-            CaseRow.currency, CaseRow.batch_id, CaseRow.incident_id, CaseRow.first_event_at,
+            CaseRow.currency, CaseRow.batch_id, CaseRow.incident_id, CaseRow.first_event_at, CaseRow.cause,
+            CaseRow.cause_scope, CaseRow.priority, CaseRow.priority_score,
         )
         async with self._session() as session:
             return list((await session.execute(select(*columns))).all())
@@ -217,6 +260,16 @@ class Repository:
         async with self._session() as session:
             return [Investigation.model_validate(body) for body in await session.scalars(statement)]
 
+    async def investigation_times(self) -> list[tuple[str, float]]:
+        """The payment and measured duration in ms of every stored investigation."""
+        duration = InvestigationRow.body["duration_ms"].as_float()
+        async with self._session() as session:
+            return [(case_id, ms) for case_id, ms in await session.execute(select(InvestigationRow.case_id, duration))]
+
+    async def reviewed_case_ids(self) -> set[str]:
+        async with self._session() as session:
+            return set(await session.scalars(select(ReviewRow.case_id).distinct()))
+
     async def add_review(self, review: Review) -> None:
         async with self._session.begin() as session:
             body = review.model_dump(mode="json")
@@ -229,16 +282,44 @@ class Repository:
         async with self._session() as session:
             return [Review.model_validate(body) for body in await session.scalars(statement)]
 
+    async def add_evaluation(self, report: EvaluationReport) -> None:
+        """Store a report and the audit entry that announces it."""
+        summary = {
+            "policy_version": report.policy_version,
+            "payments": report.payments,
+            "actions_correct": report.actions_correct,
+            "unsafe_retries": report.unsafe_retries,
+            "attacks": len(report.attacks),
+            "attacks_that_worked": sum(attack.breaches > 0 for attack in report.attacks),
+        }
+        async with self._session.begin() as session:
+            session.add(EvaluationRow(policy_version=report.policy_version, body=report.model_dump(mode="json")))
+            session.add(_audit_row("evaluation", "EVALUATION_COMPLETED", None, summary))
+
+    async def latest_evaluation(self, policy_version: str) -> EvaluationReport | None:
+        """The last report on this policy. A report on another policy says nothing about this one."""
+        statement = (
+            select(EvaluationRow.body)
+            .where(EvaluationRow.policy_version == policy_version)
+            .order_by(EvaluationRow.evaluation_id.desc())
+            .limit(1)
+        )
+        async with self._session() as session:
+            body = await session.scalar(statement)
+        return EvaluationReport.model_validate(body) if body else None
+
     async def add_audit(self, actor: str, action: str, detail: dict, case_id: str | None = None) -> None:
         async with self._session.begin() as session:
             session.add(_audit_row(actor, action, case_id, detail))
 
     async def list_audit(
-        self, *, case_id: str | None = None, before: int | None = None, limit: int = 50
+        self, *, case_id: str | None = None, action: str | None = None, before: int | None = None, limit: int = 50
     ) -> list[AuditEntry]:
         statement = select(AuditRow).order_by(AuditRow.audit_id.desc()).limit(limit)
         if case_id:
             statement = statement.where(AuditRow.case_id == case_id)
+        if action:
+            statement = statement.where(AuditRow.action == action)
         if before is not None:
             statement = statement.where(AuditRow.audit_id < before)
         async with self._session() as session:
@@ -249,10 +330,6 @@ class Repository:
                 )
                 for row in await session.scalars(statement)
             ]
-
-
-#: Infrastructure events this far either side of a payment are shown as its context.
-CONTEXT_MARGIN = timedelta(minutes=15)
 
 
 def _case_row(case: Case) -> dict:
@@ -271,6 +348,10 @@ def _case_row(case: Case) -> dict:
         "merchant_id": case.merchant_id,
         "batch_id": case.batch_id,
         "incident_id": case.incident_id,
+        "cause": case.cause.value,
+        "cause_scope": case.cause_scope,
+        "priority": case.priority.level,
+        "priority_score": case.priority.score,
         "first_event_at": snapshot.first_event_at,
         "last_event_at": snapshot.last_event_at,
         "search_text": " ".join(identifiers).lower(),

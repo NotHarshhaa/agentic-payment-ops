@@ -98,12 +98,12 @@ def test_the_processors_reason_wins_over_the_payment_services(log, assess_one):
     assert assess_one(log).verdict.actions == [DNR]
 
 
-def test_acceptance_and_rejection_of_one_charge_escalates(log, assess_one):
+def test_acceptance_and_rejection_of_one_charge_is_held_for_a_person(log, assess_one):
     log.start()
     log.add("PROCESSOR_ACCEPTED", 1, trace_id="tr1", processor_ref="PR1")
     log.add("PROCESSOR_REJECTED", 9, trace_id="tr1", processor_ref="PR1")
     case = assess_one(log)
-    assert case.verdict.actions == [DNR, ESCALATE]
+    assert case.verdict.actions == [HOLD, ESCALATE]
     assert "state_transitions" in _failed(case)
 
 
@@ -155,7 +155,7 @@ def test_losing_any_one_log_line_never_makes_a_risky_payment_retryable(assessed,
 
 
 _ALL_PROPOSALS = [list(c) for size in range(1, 6) for c in combinations(RecoveryAction, size)]
-_ALL_VERDICTS = [[DNR], [DNR, RECONCILE], [DNR, ESCALATE], [HOLD]]
+_ALL_VERDICTS = [[DNR], [DNR, RECONCILE], [DNR, ESCALATE], [HOLD], [HOLD, ESCALATE]]
 
 
 @pytest.mark.parametrize("actions", _ALL_VERDICTS, ids="+".join)
@@ -172,3 +172,34 @@ def test_a_permitted_retry_can_be_declined_but_not_mixed():
     assert enforce([HOLD], verdict) == [HOLD]
     assert enforce([ESCALATE], verdict) == [ESCALATE]
     assert enforce([RETRY, DNR], verdict) == [RETRY]
+
+
+@pytest.mark.parametrize(("record", "rule"), [({"retry_allowed": False}, "recovery_policy"), ({"retry_limit": 1}, "retry_limit")])
+def test_a_payments_own_policy_can_only_be_stricter(log, assess_one, record, rule):
+    log.start()
+    log.add("PROCESSOR_UNREACHABLE", 1, transaction_id="T1", trace_id="tr1", reason_code="connection_refused")
+    assert assess_one(log).verdict.actions == [RETRY]
+    log.add("POLICY_RECORDED", 0, transaction_id="T1", **record)
+    case = assess_one(log)
+    assert RETRY not in case.verdict.actions
+    assert rule in _failed(case)
+
+
+def test_a_payments_own_policy_cannot_raise_the_limit(log, assess_one):
+    log.start()
+    _accept_and_time_out = [("PROCESSOR_ACCEPTED", 1, {"processor_ref": "PR1"}), ("PAYMENT_TIMEOUT", 30, {})]
+    for kind, at, extra in _accept_and_time_out:
+        log.add(kind, at, transaction_id="T1", trace_id="tr1", **extra)
+    log.add("POLICY_RECORDED", 0, transaction_id="T1", retry_allowed=True, retry_limit=99)
+    assert assess_one(log).verdict.actions == [DNR, RECONCILE]
+
+
+def test_an_unclaimed_charge_for_the_same_amount_blocks_a_retry(log, policy):
+    """The events linking the charge to its payment were lost, but the money still moved."""
+    log.start()
+    log.add("PROCESSOR_UNREACHABLE", 1, transaction_id="T1", trace_id="tr1", reason_code="connection_refused")
+    log.add("PROCESSOR_ACCEPTED", 300, trace_id="tr2", processor_ref="PR2")
+    log.add("LEDGER_POSTED", 301, processor_ref="PR2", amount_minor=50_000, currency="INR")
+    case = next(c for c in assess(log.events, policy, NOW).cases if c.case_id == "T1")
+    assert RETRY not in case.verdict.actions
+    assert "duplicate_attempts" in _failed(case)

@@ -54,6 +54,8 @@ def build_snapshot(transaction: CorrelatedTransaction) -> TransactionSnapshot:
     attempts = _attempts(events)
     posted = _of(events, E.LEDGER_POSTED)
     settled = _of(events, E.SETTLEMENT_SETTLED)
+    policies = _of(events, E.POLICY_RECORDED)
+    limits = [e.retry_limit for e in policies if e.retry_limit is not None]
 
     return TransactionSnapshot(
         payment_state=next(
@@ -77,6 +79,8 @@ def build_snapshot(transaction: CorrelatedTransaction) -> TransactionSnapshot:
         accepted_refs=accepted_refs,
         conflicting_refs=[ref for ref in accepted_refs if ref in rejected_refs],
         idempotency_keys=list(dict.fromkeys(e.idempotency_key for e in events if e.idempotency_key)),
+        retry_forbidden=any(e.retry_allowed is False for e in policies),
+        retry_limit=min(limits, default=None),
         amount_minor=next((e.amount_minor for e in events if e.amount_minor is not None), None),
         currency=next((e.currency for e in events if e.currency), None),
         ledger_amount_minor=posted[-1].amount_minor if posted else None,
@@ -151,7 +155,9 @@ def _attempt_key(
         and (event.transaction_id is None or e.transaction_id == event.transaction_id)
     ]
     if not starts:
-        return "unattributed"
+        # Raw logs often name the trace on only one line. With a single known attempt, it belongs there.
+        single = len(numbers_by_trace) == 1 and max(next(iter(numbers_by_trace.values()))) == 1
+        return next(iter(numbers_by_trace)) if single else "unattributed"
     latest = starts[-1]
     if latest.trace_id and len(numbers_by_trace[latest.trace_id]) <= 1:
         return latest.trace_id

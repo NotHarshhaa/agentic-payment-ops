@@ -25,6 +25,8 @@ INVESTIGATIONS = Counter("payment_ops_investigations_total", "Completed investig
 RECOMMENDATIONS = Counter("payment_ops_recommendations_total", "Recommended actions", ["action"])
 SAFETY_OVERRIDES = Counter("payment_ops_safety_overrides_total", "Proposals the safety engine replaced")
 LLM_CALLS = Counter("payment_ops_llm_calls_total", "LLM calls", ["agent", "result"])
+LLM_TOKENS = Counter("payment_ops_llm_tokens_total", "LLM tokens", ["kind"])
+TOOL_CALLS = Counter("payment_ops_tool_calls_total", "Read-only lookups by agents", ["tool", "requested_by"])
 AGENT_LATENCY = Histogram(
     "payment_ops_agent_seconds",
     "Time spent in each agent",

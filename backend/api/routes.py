@@ -1,13 +1,17 @@
 """HTTP routes. Nothing here can execute a payment, refund, or ledger entry."""
 
+import re
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
-from typing import Annotated
+from statistics import median, quantiles
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
+from backend.agents.copilot import CopilotAnswer, ask
+from backend.api.exports import audit_csv, case_brief
 from backend.api.overview import build_overview, group_by_action
 from backend.api.schemas import (
     CaseDetail,
@@ -16,14 +20,22 @@ from backend.api.schemas import (
     ComponentHealth,
     DatasetRequest,
     ErrorMessage,
+    EvaluationPage,
     Health,
+    ImportReport,
+    ImportRequest,
     IncidentDetail,
     IngestRequest,
     IngestResult,
+    LiveRequest,
     Overview,
+    Pilot,
+    Pulse,
+    Question,
     ReviewRequest,
     StepMessage,
 )
+from backend.assessment import assess
 from backend.config import Settings
 from backend.correlation.engine import correlate
 from backend.correlation.timeline import reconstruct
@@ -35,11 +47,18 @@ from backend.domain import (
     Investigation,
     RecoveryAction,
     Review,
+    RootCauseCode,
 )
+from backend.evaluation.report import EvaluationReport
 from backend.safety.policy import RecoveryPolicy
 from backend.services.coordination import Busy
+from backend.services.evaluator import EvaluationFailed, run_evaluation
+from backend.services.live import LiveRun
+from backend.services.log_import import ImportPreview, read_logs
 from backend.services.operations import OVERVIEW_CACHE_KEY, Operations
-from backend.services.repository import CaseFilter
+from backend.services.repository import CaseFilter, Order
+from backend.services.simulator import SimulationRequest, SimulationResult, simulate
+from backend.workflows.investigation import surrounding_infrastructure
 
 router = APIRouter()
 api = APIRouter(prefix="/api")
@@ -121,12 +140,15 @@ async def list_transactions(
     needs_attention: bool | None = None,
     incident_id: str | None = None,
     batch_id: str | None = None,
+    cause: RootCauseCode | None = None,
+    priority: Literal["high", "medium", "low"] | None = None,
+    order: Order = "newest",
     q: Annotated[str | None, Query(max_length=128)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> CasePage:
-    where = CaseFilter(status, action, needs_attention, incident_id, batch_id, q)
-    cases, total = await operations.repository.list_cases(where, limit=limit, offset=offset)
+    where = CaseFilter(status, action, needs_attention, incident_id, batch_id, cause, priority, q)
+    cases, total = await operations.repository.list_cases(where, limit=limit, offset=offset, order=order)
     return CasePage(items=[CaseSummary.of(case) for case in cases], total=total, limit=limit, offset=offset)
 
 
@@ -135,7 +157,7 @@ async def get_transaction(case: FoundCase, operations: Ops) -> CaseDetail:
     repository = operations.repository
     events = await repository.events_by_id(case.event_ids)
     transaction = next(t for t in correlate(events) if t.case_id == case.case_id)
-    context = await operations.surrounding_infrastructure(case)
+    context = await surrounding_infrastructure(case, repository)
     return CaseDetail(
         case=case,
         timeline=reconstruct(transaction.events, context),
@@ -145,6 +167,13 @@ async def get_transaction(case: FoundCase, operations: Ops) -> CaseDetail:
         investigations=await repository.list_investigations(case.case_id),
         reviews=await repository.list_reviews(case.case_id),
     )
+
+
+@api.get("/transactions/{case_id}/brief", response_class=PlainTextResponse)
+async def get_brief(case: FoundCase, operations: Ops) -> PlainTextResponse:
+    """The case as a Markdown file, ready to attach to a ticket."""
+    text = case_brief(await get_transaction(case, operations))
+    return PlainTextResponse(text, media_type="text/markdown; charset=utf-8", headers=_download(f"{case.case_id}.md"))
 
 
 @api.get("/incidents")
@@ -172,10 +201,45 @@ async def get_incident(incident_id: str, operations: Ops) -> IncidentDetail:
 async def list_audit(
     operations: Ops,
     case_id: str | None = None,
+    action: Annotated[str | None, Query(max_length=48)] = None,
     before: Annotated[int | None, Query(ge=1)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[AuditEntry]:
-    return await operations.repository.list_audit(case_id=case_id, before=before, limit=limit)
+    return await operations.repository.list_audit(case_id=case_id, action=action, before=before, limit=limit)
+
+
+@api.get("/audit/export")
+async def export_audit(operations: Ops) -> Response:
+    """The newest 10,000 audit entries as CSV."""
+    entries = await operations.repository.list_audit(limit=10_000)
+    return Response(audit_csv(entries), media_type="text/csv; charset=utf-8", headers=_download("audit-log.csv"))
+
+
+@api.get("/pulse")
+async def pulse(operations: Ops) -> Pulse:
+    return Pulse(version=operations.version, live=operations.live.run)
+
+
+@api.get("/evaluation")
+async def get_evaluation(operations: Ops) -> EvaluationPage:
+    """The last evaluation, and what has been measured on this installation."""
+    repository = operations.repository
+    times = await repository.investigation_times()
+    durations = [ms for _, ms in times]
+    exceptions = {row.case_id for row in await repository.case_facts() if row.needs_attention}
+    reviewed = exceptions & await repository.reviewed_case_ids()
+    return EvaluationPage(
+        report=await repository.latest_evaluation(operations.policy.version),
+        pilot=Pilot(
+            investigations=len(times),
+            payments_investigated=len({case_id for case_id, _ in times}),
+            median_ms=round(median(durations), 1) if durations else None,
+            p95_ms=round(quantiles(durations, n=20)[-1], 1) if len(durations) > 1 else None,
+            exceptions=len(exceptions),
+            reviewed=len(reviewed),
+            backlog=len(exceptions - reviewed),
+        ),
+    )
 
 
 @api.get("/policy")
@@ -238,8 +302,68 @@ async def ingest_events(body: IngestRequest, operations: Ops) -> IngestResult:
 async def load_dataset(body: DatasetRequest, operations: Ops, settings: AppSettings) -> IngestResult:
     """Replace all data with a fresh synthetic dataset."""
     seed = settings.synthetic_seed if body.seed is None else body.seed
-    added = await operations.load_synthetic_dataset(seed, actor="dashboard")
+    if operations.live.is_running:
+        raise HTTPException(409, "A live scenario is running. Wait for it to finish.")
+    added = await operations.load_synthetic_dataset(seed, actor="dashboard", dataset=body.dataset)
     return IngestResult(received=added, added=added)
+
+
+@api.post("/import/preview")
+async def preview_import(body: ImportRequest, operations: Ops) -> ImportReport:
+    """Read raw logs and show what they would add, without storing anything."""
+    return _import_report(read_logs(body.text, on=body.on or datetime.now(UTC).date()), operations.policy, added=0)
+
+
+@api.post("/import", status_code=201)
+async def import_logs(body: ImportRequest, operations: Ops) -> ImportReport:
+    """Store the readable records. Importing the same file twice adds nothing."""
+    logs = read_logs(body.text, on=body.on or datetime.now(UTC).date())
+    if not logs.events:
+        raise HTTPException(422, "None of these records could be read.")
+    return _import_report(logs, operations.policy, added=await operations.ingest(logs.events, source="import"))
+
+
+def _import_report(logs: ImportPreview, policy: RecoveryPolicy, *, added: int) -> ImportReport:
+    cases = assess(logs.events, policy, datetime.now(UTC)).cases
+    cases.sort(key=lambda case: -case.priority.score)
+    return ImportReport(
+        records=logs.records, events=len(logs.events), added=added, problems=logs.problems[:100], notes=logs.notes,
+        payments=[CaseSummary.of(case) for case in cases[:200]],
+    )
+
+
+@api.post("/live", status_code=202)
+async def start_live(body: LiveRequest, operations: Ops) -> LiveRun:
+    """Play a short synthetic incident in real time."""
+    if operations.live.is_running:
+        raise HTTPException(409, "A live scenario is already running.")
+    return await operations.live.start(body.scenario, actor="dashboard")
+
+
+@api.post("/simulate")
+async def run_simulation(body: SimulationRequest, operations: Ops) -> SimulationResult:
+    """Show what the safety engine would decide for an imaginary payment. Nothing is stored."""
+    return await simulate(body, operations.policy)
+
+
+@api.post("/copilot")
+async def ask_copilot(body: Question, operations: Ops) -> CopilotAnswer:
+    """Answer a question about the live data. It can look things up and nothing else."""
+    return await ask(body.question, body.history, operations.repository, operations.policy, operations.reasoner)
+
+
+@api.post("/evaluation")
+async def evaluate_now(operations: Ops, settings: AppSettings) -> EvaluationReport:
+    """Score the platform against labelled payments and attack it. Takes under a minute."""
+    try:
+        return await run_evaluation(operations.coordinator, operations.repository, settings.synthetic_seed)
+    except EvaluationFailed as error:
+        raise HTTPException(503, f"The evaluation did not finish: {error}.") from error
+
+
+def _download(filename: str) -> dict[str, str]:
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", filename)
+    return {"Content-Disposition": f'attachment; filename="{safe}"'}
 
 
 router.include_router(api)

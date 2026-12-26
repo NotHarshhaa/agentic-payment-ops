@@ -21,6 +21,7 @@ class Service(StrEnum):
     DATABASE = "database"
     LEDGER = "ledger"
     SETTLEMENT = "settlement"
+    POLICY = "safety-policy"
 
 
 class EventType(StrEnum):
@@ -54,6 +55,9 @@ class EventType(StrEnum):
     SETTLEMENT_PENDING = "SETTLEMENT_PENDING"
     SETTLEMENT_SETTLED = "SETTLEMENT_SETTLED"
 
+    # Limits set for one payment. They can only be stricter than the global policy.
+    POLICY_RECORDED = "POLICY_RECORDED"
+
 
 class PaymentEvent(BaseModel):
     """One normalized log event from any payment service."""
@@ -80,6 +84,8 @@ class PaymentEvent(BaseModel):
     resource: str | None = Field(default=None, max_length=64)
     reason_code: str | None = Field(default=None, max_length=64)
     message: str = Field(default="", max_length=500)
+    retry_allowed: bool | None = None
+    retry_limit: int | None = Field(default=None, ge=0)
 
     # The prototype refuses anything that is not explicitly labelled synthetic.
     synthetic: Literal[True]
@@ -179,6 +185,9 @@ class TransactionSnapshot(BaseModel):
     accepted_refs: list[str]
     conflicting_refs: list[str]
     idempotency_keys: list[str]
+    # From the payment's own policy record, when it has one.
+    retry_forbidden: bool = False
+    retry_limit: int | None = None
 
     amount_minor: int | None
     currency: str | None
@@ -343,7 +352,10 @@ class RootCauseCode(StrEnum):
     NO_ACKNOWLEDGEMENT = "NO_ACKNOWLEDGEMENT"
     DUPLICATE_RETRY = "DUPLICATE_RETRY"
     CONFLICTING_ACKNOWLEDGEMENTS = "CONFLICTING_ACKNOWLEDGEMENTS"
+    DB_CONNECTION_FAILURE = "DB_CONNECTION_FAILURE"
     LEDGER_POSTING_FAILURE = "LEDGER_POSTING_FAILURE"
+    LEDGER_MISMATCH = "LEDGER_MISMATCH"
+    UNMATCHED_RECORD = "UNMATCHED_RECORD"
     SETTLEMENT_DELAY = "SETTLEMENT_DELAY"
     SETTLEMENT_MISMATCH = "SETTLEMENT_MISMATCH"
     ISSUER_DECLINE = "ISSUER_DECLINE"
@@ -360,6 +372,44 @@ class RootCause(BaseModel):
     source: ReasoningSource = ReasoningSource.RULES
     # What the rules concluded, kept when the LLM reached a different code.
     rule_code: RootCauseCode | None = None
+
+
+class Hypothesis(BaseModel):
+    """One possible cause, tested against the evidence."""
+
+    code: RootCauseCode
+    verdict: Literal["leading", "possible", "ruled_out"]
+    #: What supports the cause, or the first sign that is missing.
+    reason: str
+    signs_found: int
+    signs_needed: int
+    evidence_event_ids: list[str] = []
+
+
+class ToolCall(BaseModel):
+    """One read-only lookup made during an investigation."""
+
+    tool: str
+    arguments: dict[str, str]
+    finding: str
+    evidence_event_ids: list[str] = []
+    #: Who asked for it: the fixed plan, or the model.
+    requested_by: ReasoningSource = ReasoningSource.RULES
+
+
+class CritiqueCheck(BaseModel):
+    label: str
+    passed: bool
+    detail: str
+
+
+class Critique(BaseModel):
+    """A deterministic review of the root cause. An explanation that fails it is never shown as fact."""
+
+    approved: bool
+    checks: list[CritiqueCheck]
+    #: How many model answers were rejected before this one was approved.
+    rejected_answers: int = 0
 
 
 class ProposedRecovery(BaseModel):
@@ -387,6 +437,7 @@ class AgentStep(BaseModel):
     source: ReasoningSource = ReasoningSource.RULES
     duration_ms: float = 0
     evidence_event_ids: list[str] = []
+    tool_calls: list[ToolCall] = []
 
 
 class Investigation(BaseModel):
@@ -396,9 +447,24 @@ class Investigation(BaseModel):
     duration_ms: float
     steps: list[AgentStep]
     root_cause: RootCause
+    hypotheses: list[Hypothesis] = []
+    critique: Critique | None = None
     reconciliation: ReconciliationReport
     verdict: SafetyVerdict
     recommendation: Recommendation
+
+
+class PriorityFactor(BaseModel):
+    label: str
+    points: int
+
+
+class Priority(BaseModel):
+    """How soon a person should look at a payment, and exactly why."""
+
+    level: Literal["high", "medium", "low", "none"] = "none"
+    score: int = 0
+    factors: list[PriorityFactor] = []
 
 
 class Case(BaseModel):
@@ -416,6 +482,10 @@ class Case(BaseModel):
     snapshot: TransactionSnapshot
     reconciliation: ReconciliationReport
     verdict: SafetyVerdict
+    #: What the rules think went wrong, so failures can be grouped before anyone investigates.
+    cause: RootCauseCode = RootCauseCode.NO_FAILURE
+    cause_scope: Literal["infrastructure", "transaction"] = "transaction"
+    priority: Priority = Priority()
 
     @property
     def needs_attention(self) -> bool:
