@@ -50,11 +50,21 @@ Every number shown comes from the synthetic data. Select an image to enlarge it.
 
 | The overview shows what needs a decision | The most urgent payments come first |
 |---|---|
-| ![The overview page, with 124 of 395 payments needing a decision and a box to investigate one](docs/images/overview.webp) | ![Payment totals above a list of high-priority payments with a recommendation for each](docs/images/queue.webp) |
+| ![The overview page, with 124 of 395 payments needing a decision and a box to investigate one](docs/images/overview.webp) | ![Six high-priority payments in order of urgency, with a recommendation for each](docs/images/queue.webp) |
 
 | Every payment can be searched and filtered | Payment volume and batch health |
 |---|---|
 | ![The payments page with a search box, five filters and the matching payments](docs/images/payments.webp) | ![A bar chart of payments over eight hours beside a list of batches, one of which crashed](docs/images/volume.webp) |
+
+### Follow the money
+
+| Every payment, from merchant to settlement | Replay the day, or jump to an incident |
+|---|---|
+| ![The flow map: 395 payments moving from seven merchants through three gateways to the ledger and settlement, with the failed ones dropping into seven pools](docs/images/flow.webp) | ![The flow map at the moment the ledger database ran out of connections, with 55 payments missing from the ledger and a timeline below](docs/images/flow-replay.webp) |
+
+| Select a box to see what stopped there | Watch a live outage arrive |
+|---|---|
+| ![The Not in ledger pool selected, above its largest payments and the latest payments to need a decision](docs/images/flow-stop.webp) | ![The flow map during a live gateway outage, with 17 of 26 log events received and two gateways marked down](docs/images/flow-live.webp) |
 
 ### Understand one payment
 
@@ -64,7 +74,7 @@ Every number shown comes from the synthetic data. Select an image to enlarge it.
 
 | Why the other 13 causes were ruled out | What each agent did and what was checked |
 |---|---|
-| ![Database pool exhaustion marked as the best match, followed by each cause that was ruled out and why](docs/images/causes.webp) | ![Five passed evidence checks, then the finding and time taken for each agent](docs/images/agents.webp) |
+| ![Database pool exhaustion marked as the best match, followed by each cause that was ruled out and why](docs/images/causes.webp) | ![Six passed evidence checks, then the finding and time taken for each agent](docs/images/agents.webp) |
 
 ### See shared failures
 
@@ -86,9 +96,15 @@ Every number shown comes from the synthetic data. Select an image to enlarge it.
 |---|---|
 | ![Four questions about evidence, unsafe retries, duplicates and incidents, all answered yes](docs/images/evaluation.webp) | ![Retrying every failure charges 42 customers twice and this platform charges none, above a list of attacks](docs/images/attacks.webp) |
 
-| The audit log keeps every decision | Ctrl K finds a payment or page |
+| The audit log names who did what | Ctrl K finds a payment or page |
 |---|---|
-| ![Completed investigations in time order, with filters and a CSV download](docs/images/audit.webp) | ![The search box open over the overview, listing payments and pages](docs/images/search.webp) |
+| ![Sign-ins, investigations and decisions in time order, each with the name of the person behind it](docs/images/audit.webp) | ![The search box open over the overview, listing payments and pages](docs/images/search.webp) |
+
+### Sign in with a role
+
+| Single sign-on, or a test account for a demo | A viewer can read a case but not act on it |
+|---|---|
+| ![The sign-in page with four test accounts: viewer, operator, admin and auditor](docs/images/sign-in.webp) | ![A payment case as a viewer sees it, with the verdict but no button to investigate](docs/images/viewer.webp) |
 
 ### On a phone
 
