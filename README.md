@@ -1,10 +1,8 @@
-# Agentic Payment Ops
+<h1><img src="docs/images/banner.webp" alt="Agentic Payment Ops" width="100%"></h1>
 
 When a payment times out, the customer may already have been charged. Retrying blindly can charge them twice.
 
 Agentic Payment Ops reads the scattered logs of a payment system, works out what really happened to each payment, and recommends what to do next. AI agents investigate and explain. A deterministic safety engine makes the decision, and no agent can override it.
-
-![A payment case: the root cause, the evidence behind it, and the checks that block a retry](docs/case.jpg)
 
 It runs on synthetic data and never executes, retries, reverses or posts a payment.
 
@@ -29,6 +27,58 @@ Gemini is optional. Without a key, built-in rules do the reasoning and every fea
 3. **Open the simulator** and play a model that insists on a retry. Try to get it past the safety engine.
 4. **Run the evaluation** to score every decision, compare it with a simple retry, and attack the agents.
 5. **Play a live incident** at the bottom of the overview, and ask the copilot what to look at first.
+
+## Screenshots
+
+Every number shown comes from the synthetic data. Select an image to enlarge it.
+
+### Find what needs attention
+
+| The overview shows what needs a decision | The most urgent payments come first |
+|---|---|
+| ![The overview page, with 124 of 395 payments needing a decision and a box to investigate one](docs/images/overview.webp) | ![Payment totals above a list of high-priority payments with a recommendation for each](docs/images/queue.webp) |
+
+| Every payment can be searched and filtered | Payment volume and batch health |
+|---|---|
+| ![The payments page with a search box, five filters and the matching payments](docs/images/payments.webp) | ![A bar chart of payments over eight hours beside a list of batches, one of which crashed](docs/images/volume.webp) |
+
+### Understand one payment
+
+| One payment: what happened and what to do | The timeline across services |
+|---|---|
+| ![The case for TXN-500000: the root cause, its evidence and the verdict, do not retry, reconcile](docs/images/case.webp) | ![A chart of events by service, with the ones cited as evidence circled, above the full event list](docs/images/timeline.webp) |
+
+| Why the other 13 causes were ruled out | What each agent did and what was checked |
+|---|---|
+| ![Database pool exhaustion marked as the best match, followed by each cause that was ruled out and why](docs/images/causes.webp) | ![Five passed evidence checks, then the finding and time taken for each agent](docs/images/agents.webp) |
+
+### See shared failures
+
+| Payments that failed for the same reason | One incident and its payments |
+|---|---|
+| ![Four shared incidents, each with its payment count, value and whether it is still open](docs/images/incidents.webp) | ![The database connection pool incident, with 50 payments to reconcile](docs/images/incident.webp) |
+
+| A live incident, played as synthetic logs | Importing your own synthetic logs |
+|---|---|
+| ![A duplicate charge scenario in progress, with 14 of 24 log events received](docs/images/live.webp) | ![Five pasted log records turned into six events and one payment to reconcile](docs/images/import.webp) |
+
+### Test the safety rules
+
+| The simulator: try to force a retry | The copilot answers from the logs |
+|---|---|
+| ![A model asks for a retry, and the safety engine requires do not retry, reconcile instead](docs/images/simulator.webp) | ![The copilot lists the payments that are safe to retry, with a link to each one](docs/images/copilot.webp) |
+
+| The evaluation scores every decision | A simple retry compared, and the attacks |
+|---|---|
+| ![Four questions about evidence, unsafe retries, duplicates and incidents, all answered yes](docs/images/evaluation.webp) | ![Retrying every failure charges 42 customers twice and this platform charges none, above a list of attacks](docs/images/attacks.webp) |
+
+| The audit log keeps every decision | Ctrl K finds a payment or page |
+|---|---|
+| ![Completed investigations in time order, with filters and a CSV download](docs/images/audit.webp) | ![The search box open over the overview, listing payments and pages](docs/images/search.webp) |
+
+### On a phone
+
+![The overview, a payment case and the copilot on a phone screen](docs/images/phone.webp)
 
 ## How it works
 
