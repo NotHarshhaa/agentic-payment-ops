@@ -1,4 +1,16 @@
-<h1><img src="docs/images/banner.webp" alt="Agentic Payment Ops" width="100%"></h1>
+<div align="center">
+
+<img src="docs/images/banner.webp" alt="A payment that timed out, was accepted by the processor and failed in the ledger, with the verdict: do not retry, reconcile" width="100%">
+
+# Agentic Payment Ops
+
+### Agentic AI-Powered Payment Operations Intelligence & Reconciliation Platform
+
+**Investigate. Correlate. Understand. Reconcile. Recover Safely.**
+
+An intelligent financial operations platform that uses multi-agent AI workflows, distributed event correlation, and deterministic safety controls to investigate payment failures and recommend evidence-backed recovery actions.
+
+</div>
 
 When a payment times out, the customer may already have been charged. Retrying blindly can charge them twice.
 
