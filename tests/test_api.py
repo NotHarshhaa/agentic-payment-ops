@@ -1,0 +1,122 @@
+import json
+from collections import Counter
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.config import Settings
+from backend.main import create_app
+from tests.conftest import NOW
+
+
+@pytest.fixture(scope="module")
+def client(tmp_path_factory):
+    database = tmp_path_factory.mktemp("db") / "test.db"
+    settings = Settings(_env_file=None, database_url=f"sqlite+aiosqlite:///{database.as_posix()}")
+    with TestClient(create_app(settings)) as client:
+        yield client
+
+
+def stream(client, case_id):
+    response = client.post(f"/api/transactions/{case_id}/investigate/stream")
+    assert response.status_code == 200
+    return [json.loads(chunk.removeprefix("data: ")) for chunk in response.text.strip().split("\n\n")]
+
+
+def test_health_reports_what_is_really_in_use(client):
+    body = client.get("/health").json()
+    assert body["ok"]
+    assert (body["database"]["detail"], body["coordination"]["detail"]) == ("sqlite", "memory")
+    assert body["reasoning"]["detail"] == "rules"
+
+
+def test_overview_adds_up(client):
+    body = client.get("/api/overview").json()
+    assert body["case_count"] == sum(body["status_counts"].values())
+    assert body["attention_count"] == sum(group["count"] for group in body["action_groups"])
+    assert body["amounts_at_risk"]["INR"] == sum(g["amounts_minor"]["INR"] for g in body["action_groups"])
+    assert len(body["incidents"]) == 4
+    assert len(body["volume"]) == 24
+
+
+def test_filters(client):
+    def total(**params):
+        return client.get("/api/transactions", params=params).json()["total"]
+
+    retry = client.get("/api/transactions", params={"action": "RETRY", "limit": 200}).json()
+    assert retry["total"] == len(retry["items"]) == 21
+    assert all(item["actions"] == ["RETRY"] for item in retry["items"])
+    assert total(q="txn-500000") == 1
+    assert total(q="%") == 0  # A wildcard is searched for literally.
+    assert total(status="CONFLICTING", needs_attention=False) == 0
+
+
+def test_investigation_streams_steps_then_the_saved_result(client):
+    messages = stream(client, "TXN-500000")
+    assert Counter(m["type"] for m in messages) == {"step": 8, "investigation": 1}
+    result = messages[-1]["investigation"]
+    assert result["recommendation"]["actions"] == ["DO_NOT_RETRY", "RECONCILE"]
+
+    detail = client.get("/api/transactions/TXN-500000").json()
+    assert detail["investigations"][0]["investigation_id"] == result["investigation_id"]
+    cited = set(result["recommendation"]["evidence_event_ids"])
+    assert cited <= {event["event_id"] for event in detail["events"]}
+    audit = client.get("/api/audit", params={"case_id": "TXN-500000"}).json()
+    assert audit[0]["action"] == "INVESTIGATION_COMPLETED"
+
+
+def test_every_payment_page_loads(client):
+    for status in client.get("/api/overview").json()["status_counts"]:
+        for item in client.get("/api/transactions", params={"status": status, "limit": 3}).json()["items"]:
+            assert client.get(f"/api/transactions/{item['case_id']}").status_code == 200
+
+
+def test_incident_page_matches_its_cases(client):
+    for incident in client.get("/api/incidents").json():
+        body = client.get(f"/api/incidents/{incident['incident_id']}").json()
+        assert len(body["cases"]) == len(incident["case_ids"]) == sum(g["count"] for g in body["action_groups"])
+
+
+def test_review_is_recorded_and_audited(client):
+    url = "/api/transactions/TXN-500000/reviews"
+    assert client.post(url, json={"decision": "ACKNOWLEDGED", "reviewer": "  "}).status_code == 422
+    assert client.post(url, json={"decision": "ACKNOWLEDGED", "reviewer": "Asha", "note": "ok"}).status_code == 201
+    entry = client.get("/api/audit", params={"case_id": "TXN-500000"}).json()[0]
+    assert (entry["actor"], entry["action"], entry["detail"]["note"]) == ("Asha", "REVIEW_RECORDED", "ok")
+
+
+def _event(**fields):
+    return {"event_id": "x1", "timestamp": NOW.isoformat(), "service": "payment-service",
+            "event_type": "PAYMENT_INITIATED", "transaction_id": "TXN-NEW", "synthetic": True, **fields}
+
+
+def test_ingestion_is_idempotent(client):
+    results = [client.post("/api/events", json={"events": [_event()]}).json()["added"] for _ in range(2)]
+    assert results == [1, 0]
+    assert client.get("/api/transactions/TXN-NEW").json()["case"]["status"] == "UNCERTAIN"
+
+
+@pytest.mark.parametrize("bad", [{"synthetic": False}, {"timestamp": "2026-12-01T00:00:00"}, {"card_number": "4111"}])
+def test_unlabelled_or_malformed_events_are_refused(client, bad):
+    assert client.post("/api/events", json={"events": [_event(event_id="x2", **bad)]}).status_code == 422
+
+
+def test_unknown_ids_are_404(client):
+    assert client.get("/api/transactions/NOPE").status_code == 404
+    assert client.post("/api/transactions/NOPE/investigate/stream").status_code == 404
+    assert client.get("/api/incidents/NOPE").status_code == 404
+
+
+def test_reloading_the_dataset_keeps_the_audit_log(client):
+    before = {entry["audit_id"] for entry in client.get("/api/audit").json()}
+    assert client.post("/api/synthetic/dataset", json={"seed": 7}).status_code == 201
+    after = {entry["audit_id"] for entry in client.get("/api/audit").json()}
+    assert before < after
+    assert client.get("/api/transactions/TXN-NEW").status_code == 404
+
+
+def test_metrics_use_route_templates_not_ids(client):
+    client.get("/api/transactions/TXN-500000")
+    text = client.get("/metrics").text
+    assert 'route="/api/transactions/{case_id}"' in text
+    assert "TXN-500000" not in text
