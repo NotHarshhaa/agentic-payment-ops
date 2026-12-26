@@ -22,7 +22,8 @@ logger = logging.getLogger(__name__)
 _TASK = (
     "Explain the root cause of this payment's problem in two or three sentences, and cite the event_id of every event "
     "you rely on. `hypotheses` lists every known cause: choose the code of one that is leading or possible, or UNKNOWN. "
-    "A cause marked ruled_out contradicts the evidence. If `rejected_because` is present, your previous answer was "
+    "A cause marked ruled_out contradicts the evidence. Use the `scope` given for the cause you choose: infrastructure "
+    "means it is shared with other payments. If `rejected_because` is present, your previous answer was "
     "rejected for those reasons, so fix them."
 )
 
@@ -74,7 +75,7 @@ async def _ask_model(state: InvestigationState, context: InvestigationContext, r
             "title": incident.title, "resource": incident.resource,
             "affected_payments": len(incident.case_ids), "still_open": incident.is_open,
         },
-        "hypotheses": [h.model_dump(mode="json", include={"code", "verdict", "reason"}) for h in state["hypotheses"]],
+        "hypotheses": [h.model_dump(mode="json", include={"code", "verdict", "scope", "reason"}) for h in state["hypotheses"]],
         "lookups": [call.finding for step in state["steps"] for call in step.tool_calls],
         "events": evidence_for_model(evidence_pool(state)),
     }

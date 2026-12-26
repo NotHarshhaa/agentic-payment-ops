@@ -379,6 +379,8 @@ class Hypothesis(BaseModel):
 
     code: RootCauseCode
     verdict: Literal["leading", "possible", "ruled_out"]
+    #: Whether this cause would be shared with other payments or belong to this one.
+    scope: Literal["infrastructure", "transaction"] = "transaction"
     #: What supports the cause, or the first sign that is missing.
     reason: str
     signs_found: int

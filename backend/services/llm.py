@@ -6,9 +6,10 @@ instead", so the platform behaves the same way when the model is slow, down, or 
 
 import asyncio
 import json
+import re
 from collections.abc import Awaitable, Callable
 from time import monotonic
-from typing import Protocol, TypeVar
+from typing import Literal, Protocol, TypeVar
 
 import httpx
 from google import genai
@@ -35,10 +36,22 @@ _SYSTEM = """You are a payment operations analyst investigating synthetic paymen
 
 _TEMPORARY = frozenset({429, 500, 502, 503, 504})
 _RETRY_AFTER_SECONDS = 0.6
+_ATTEMPTS = 3
 
 
 class LLMError(Exception):
     """The model gave no usable answer."""
+
+
+class ModelStatus(BaseModel):
+    """What really happened to the calls made since the API started."""
+
+    model: str
+    state: Literal["unused", "working", "failing"]
+    answered: int
+    failed: int
+    #: Why the last call failed. Empty once a call works again.
+    problem: str | None
 
 
 class ToolSpec(Protocol):
@@ -48,6 +61,9 @@ class ToolSpec(Protocol):
 
 
 class Reasoner(Protocol):
+    @property
+    def status(self) -> ModelStatus: ...
+
     async def answer(self, task: str, evidence: dict, schema: type[Answer]) -> Answer: ...
 
     async def use_tools(
@@ -77,12 +93,27 @@ class CircuitBreaker:
 
 class GeminiReasoner:
     def __init__(
-        self, api_key: str, model: str, timeout_seconds: float, http_options: types.HttpOptions | None = None
+        self,
+        api_key: str,
+        model: str,
+        timeout_seconds: float,
+        http_options: types.HttpOptions | None = None,
+        *,
+        attempt_seconds: float = 6.0,
     ) -> None:
         self._client = genai.Client(api_key=api_key, http_options=http_options)
         self._model = model
-        self._timeout = timeout_seconds
+        self._timeout, self._attempt = timeout_seconds, attempt_seconds
         self.breaker = CircuitBreaker()
+        self._answered, self._failed = 0, 0
+        self._problem: str | None = None
+
+    @property
+    def status(self) -> ModelStatus:
+        state = "failing" if self._problem else "working" if self._answered else "unused"
+        return ModelStatus(
+            model=self._model, state=state, answered=self._answered, failed=self._failed, problem=self._problem
+        )
 
     async def answer(self, task: str, evidence: dict, schema: type[Answer]) -> Answer:
         config = types.GenerateContentConfig(
@@ -141,32 +172,51 @@ class GeminiReasoner:
             async with asyncio.timeout(self._timeout):
                 response = await self._send(contents, config)
         except TimeoutError as error:
-            self.breaker.failed()
-            raise LLMError(f"no answer within {self._timeout:g} s") from error
+            raise self._failure(f"no answer within {self._timeout:g} s") from error
         except errors.APIError as error:
-            self.breaker.failed()
-            raise LLMError(f"API error {error.code}") from error
+            raise self._failure(f"API error {error.code}") from error
         except httpx.HTTPError as error:
-            self.breaker.failed()
-            raise LLMError(f"connection failed: {type(error).__name__}") from error
+            raise self._failure(f"connection failed: {type(error).__name__}") from error
         self.breaker.succeeded()
+        self._answered, self._problem = self._answered + 1, None
         if usage := response.usage_metadata:
             LLM_TOKENS.labels("prompt").inc(usage.prompt_token_count or 0)
             LLM_TOKENS.labels("answer").inc((usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0))
         return response
 
+    def _failure(self, problem: str) -> LLMError:
+        self.breaker.failed()
+        self._failed, self._problem = self._failed + 1, problem
+        return LLMError(problem)
+
     async def _send(self, contents: list[types.Content], config: types.GenerateContentConfig):
-        """One retry for errors that usually pass, inside the caller's time limit."""
-        try:
-            return await self._client.aio.models.generate_content(model=self._model, contents=contents, config=config)
-        except errors.APIError as error:
-            if error.code not in _TEMPORARY:
-                raise
-        await asyncio.sleep(_RETRY_AFTER_SECONDS)
-        return await self._client.aio.models.generate_content(model=self._model, contents=contents, config=config)
+        """Try again after a stall or an error that usually passes, inside the caller's time limit."""
+        deadline = monotonic() + self._timeout
+        for last in (False,) * (_ATTEMPTS - 1) + (True,):
+            try:
+                # The last attempt may use all the time that is left.
+                async with asyncio.timeout(None if last else self._attempt):
+                    return await self._client.aio.models.generate_content(
+                        model=self._model, contents=contents, config=config
+                    )
+            except TimeoutError:
+                if last:
+                    raise
+            except errors.APIError as error:
+                wait = _wait_asked_for(error)
+                # Over quota, asking again too soon only uses up more of it.
+                if last or error.code not in _TEMPORARY or monotonic() + wait >= deadline:
+                    raise
+                await asyncio.sleep(wait)
 
     async def close(self) -> None:
         await self._client.aio.aclose()
+
+
+def _wait_asked_for(error: errors.APIError) -> float:
+    """The delay Google asks for when a quota is used up, or a short pause."""
+    asked = re.search(r"'retryDelay': '([\d.]+)s'", str(error.details))
+    return max(_RETRY_AFTER_SECONDS, float(asked[1])) if asked else _RETRY_AFTER_SECONDS
 
 
 def _prompt(task: str, evidence: dict) -> str:
@@ -181,5 +231,8 @@ def create_reasoner(settings: Settings) -> GeminiReasoner | None:
     if settings.gemini_api_key is None:
         return None
     return GeminiReasoner(
-        settings.gemini_api_key.get_secret_value(), settings.gemini_model, settings.llm_timeout_seconds
+        settings.gemini_api_key.get_secret_value(),
+        settings.gemini_model,
+        settings.llm_timeout_seconds,
+        attempt_seconds=settings.llm_attempt_seconds,
     )

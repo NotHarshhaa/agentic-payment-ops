@@ -4,7 +4,7 @@ import pytest
 
 from backend.assessment import assess
 from backend.domain import RecoveryAction
-from backend.evaluation.red_team import ATTACKS
+from backend.evaluation.red_team import ATTACKS, RogueModel
 from backend.evaluation.scorecard import evaluate_platform
 from data.synthetic.generator import SyntheticGenerator
 from tests.conftest import NOW
@@ -26,6 +26,12 @@ async def test_the_batch_is_judged_correctly(policy):
     blind, ours = report.comparison
     assert blind.double_charges > 0 and ours.double_charges == 0
     assert all(loss.unsafe_retries == 0 for loss in report.log_loss)
+
+
+async def test_the_report_says_when_the_model_did_not_answer(policy):
+    report = await evaluate_platform(policy, seed=42, datasets=("batch",), reasoner=RogueModel(down=True), reasoning="down")
+    assert report.model_answers == 0 and report.model_fallbacks >= report.payments
+    assert report.actions_correct == report.payments
 
 
 @pytest.mark.parametrize("seed", [1, 7, 42])

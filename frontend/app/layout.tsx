@@ -17,12 +17,12 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = { themeColor: "#140c0a" };
 
-async function reasoning(): Promise<string> {
+async function reasoning(): Promise<Health["reasoning"]> {
   try {
     const response = await fetch(`${BACKEND_URL}/health`, { cache: "no-store" });
-    return ((await response.json()) as Health).reasoning.detail;
+    return ((await response.json()) as Health).reasoning;
   } catch {
-    return "rules"; // The page itself reports that the API is down.
+    return { ok: true, detail: "rules" }; // The page itself reports that the API is down.
   }
 }
 

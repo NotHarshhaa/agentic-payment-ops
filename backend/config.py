@@ -19,8 +19,10 @@ class Settings(BaseSettings):
 
     # LLM. Without a key, agents use their rule-based reasoning.
     gemini_api_key: SecretStr | None = None
-    gemini_model: str = "gemini-3.8-flash"
+    gemini_model: str = "gemini-3.1-flash-lite"
     llm_timeout_seconds: float = Field(default=20.0, gt=0)
+    # A call that has said nothing for this long has usually stalled, so it is dropped and sent again.
+    llm_attempt_seconds: float = Field(default=6.0, gt=0)
 
     policy_path: Path = PROJECT_ROOT / "data" / "policies" / "recovery_policy.json"
 

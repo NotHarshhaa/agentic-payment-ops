@@ -1,3 +1,4 @@
+import asyncio
 import json
 from types import SimpleNamespace
 
@@ -146,8 +147,8 @@ async def test_a_rejected_explanation_can_be_corrected_once(investigate, assesse
 
 @pytest.mark.parametrize(
     "change",
-    [{"summary": "The processor reversed PR-ZZZZ9999."}, {"code": "ISSUER_DECLINE"}],
-    ids=["invented reference", "cause the evidence rules out"],
+    [{"summary": "The processor reversed PR-ZZZZ9999."}, {"code": "ISSUER_DECLINE"}, {"scope": "transaction"}],
+    ids=["invented reference", "cause the evidence rules out", "shared incident called a single failure"],
 )
 async def test_the_critic_rejects_claims_the_evidence_does_not_support(investigate, assessed, change):
     good = next(c for c in assessed.cases if is_example(c)).event_ids
@@ -181,9 +182,9 @@ async def test_customer_and_merchant_are_never_sent_to_the_model(investigate):
     assert case.merchant_id not in sent
 
 
-def gemini(handler) -> GeminiReasoner:
+def gemini(handler, timeout=5, attempt_seconds=5) -> GeminiReasoner:
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    return GeminiReasoner("test-key", "gemini-test", 5, types.HttpOptions(httpx_async_client=client))
+    return GeminiReasoner("test-key", "gemini-test", timeout, types.HttpOptions(httpx_async_client=client), attempt_seconds=attempt_seconds)
 
 
 def reply(text: str) -> httpx.Response:
@@ -238,6 +239,59 @@ async def test_temporary_api_errors_are_retried_once():
                reply(json.dumps(cause_draft("e1")))]
     answer = await gemini(lambda request: replies.pop(0)).answer("Explain", {}, RootCauseDraft)
     assert answer.code is RootCauseCode.DB_POOL_EXHAUSTION
+
+
+async def test_a_stalled_call_is_dropped_and_sent_again():
+    calls = []
+
+    async def handler(request):
+        calls.append(request)
+        if len(calls) == 1:
+            await asyncio.sleep(30)
+        return reply(json.dumps(cause_draft("e1")))
+
+    reasoner = gemini(handler, attempt_seconds=0.1)
+    async with asyncio.timeout(3):
+        await reasoner.answer("Explain", {}, RootCauseDraft)
+    assert len(calls) == 2
+    assert (reasoner.status.state, reasoner.status.failed) == ("working", 0)
+
+
+async def test_the_whole_answer_still_has_a_time_limit():
+    async def handler(request):
+        await asyncio.sleep(30)
+
+    reasoner = gemini(handler, timeout=0.3, attempt_seconds=0.1)
+    with pytest.raises(LLMError, match="no answer within"):
+        async with asyncio.timeout(3):
+            await reasoner.answer("Explain", {}, RootCauseDraft)
+
+
+async def test_a_used_up_quota_is_not_asked_again_before_it_resets():
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        details = [{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "40s"}]
+        return httpx.Response(429, json={"error": {"code": 429, "message": "quota", "status": "RESOURCE_EXHAUSTED", "details": details}})
+
+    with pytest.raises(LLMError, match="429"):
+        await gemini(handler).answer("Explain", {}, RootCauseDraft)
+    assert len(calls) == 1
+
+
+async def test_status_follows_what_the_last_call_did():
+    replies = [httpx.Response(403, json={"error": {"code": 403, "message": "no", "status": "PERMISSION_DENIED"}}),
+               reply(json.dumps(cause_draft("e1")))]
+    reasoner = gemini(lambda request: replies.pop(0))
+    assert reasoner.status.state == "unused"
+    with pytest.raises(LLMError):
+        await reasoner.answer("Explain", {}, RootCauseDraft)
+    assert (reasoner.status.state, reasoner.status.problem) == ("failing", "API error 403")
+    await reasoner.answer("Explain", {}, RootCauseDraft)
+    assert reasoner.status.model_dump() == {
+        "model": "gemini-test", "state": "working", "answered": 1, "failed": 1, "problem": None,
+    }
 
 
 def call_reply(name, args):

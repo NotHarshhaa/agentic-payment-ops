@@ -52,6 +52,11 @@ def _as_text(report: EvaluationReport) -> str:
     blind, ours = report.comparison
     lines = [
         f"{report.payments} labelled payments, {report.events:,} events, reasoning: {report.reasoning}",
+        *(
+            [f"Written by the model  {report.model_answers} steps. Rules had to answer {report.model_fallbacks}."]
+            if report.model_answers or report.model_fallbacks
+            else []
+        ),
         "",
         f"Correct action        {report.actions_correct}/{report.payments}",
         f"Correct root cause    {report.causes_correct}/{report.problems}",

@@ -37,7 +37,7 @@ export function RunEvaluation({ again }: { again: boolean }) {
         {busy ? "Testing the platform…" : again ? "Run it again" : "Run the evaluation"}
       </button>
       <p role="status" className={`text-[14.5px] ${error ? "text-critical" : "text-mut"}`}>
-        {error ?? (busy ? "Investigating 415 payments and attacking the agents. Under a minute." : "")}
+        {error ?? (busy ? "Investigating 415 payments and attacking the agents. Under a minute." : "Scores the built-in rules, not Gemini.")}
       </p>
     </div>
   );
@@ -167,7 +167,10 @@ export function Report({ report }: { report: EvaluationReport }) {
 
       <p className="mt-6 max-w-[80ch] text-[15.5px] leading-[1.45] text-mut">
         Measured {dayAndTime(report.ran_at)} {zoneLabel} in {Math.round(report.seconds)} seconds on {count(report.events, "synthetic event")}, reasoning
-        with {report.reasoning}, policy {report.policy_version}. The labels come from the generator that wrote the logs and the
+        with {report.reasoning}
+        {report.model_answers + report.model_fallbacks > 0 &&
+          ` (it wrote ${report.model_answers} of ${report.model_answers + report.model_fallbacks} steps, and rules wrote the rest)`}
+        , policy {report.policy_version}. The labels come from the generator that wrote the logs and the
         platform never sees them. Both were written for this project, so a perfect score shows that the platform is consistent
         with its rules. It does not predict accuracy on real payments.
       </p>
@@ -200,8 +203,14 @@ function Figure({ label, value }: { label: string; value: string }) {
   );
 }
 
+function geminiStatus(gemini: EvaluationData["gemini"]): string {
+  if (!gemini) return "No key, so rules answer";
+  if (gemini.state === "failing") return `${gemini.model} is failing: ${gemini.problem}`;
+  return `${gemini.model}, ${gemini.state === "working" ? "working" : "not called yet"}`;
+}
+
 /** Measured figures from this installation, beside one assumption the reader must supply. */
-export function PilotFigures({ pilot }: { pilot: EvaluationData["pilot"] }) {
+export function PilotFigures({ pilot, gemini }: Pick<EvaluationData, "pilot" | "gemini">) {
   const [minutes, setMinutes] = useState(20);
   const saved = pilot.median_ms === null ? null : Math.max(0, Math.round(pilot.payments_investigated * (minutes - pilot.median_ms / 60_000)));
   return (
@@ -214,6 +223,8 @@ export function PilotFigures({ pilot }: { pilot: EvaluationData["pilot"] }) {
         />
         <Figure label="Exceptions reviewed by a person" value={`${pilot.reviewed} of ${pilot.exceptions}`} />
         <Figure label="Backlog" value={String(pilot.backlog)} />
+        <Figure label="Gemini" value={geminiStatus(gemini)} />
+        {gemini && <Figure label="Gemini calls since the API started" value={`${gemini.answered} answered, ${gemini.failed} failed`} />}
       </dl>
       <div className="card p-6 sm:p-7">
         <label className="block">

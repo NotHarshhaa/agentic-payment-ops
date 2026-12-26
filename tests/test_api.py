@@ -1,10 +1,12 @@
 import json
 from collections import Counter
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 from backend.main import create_app
+from backend.services.llm import ModelStatus
 from tests.conftest import NOW
 
 
@@ -26,6 +28,16 @@ def test_health_reports_what_is_really_in_use(client, app_settings):
     assert body["database"]["detail"] == app_settings.database_url.split("+")[0]
     assert body["coordination"]["detail"] == ("redis" if app_settings.redis_url else "memory")
     assert body["reasoning"]["detail"] == "rules"
+
+
+def test_health_and_the_evaluation_page_admit_when_gemini_fails(client, monkeypatch):
+    assert client.get("/api/evaluation").json()["gemini"] is None
+    status = ModelStatus(model="gemini-test", state="failing", answered=2, failed=1, problem="API error 503")
+    monkeypatch.setattr(client.app.state.operations, "reasoner", SimpleNamespace(status=status))
+    response = client.get("/health")
+    assert response.status_code == 200 and response.json()["ok"]  # Rules take over, so the service still works.
+    assert response.json()["reasoning"] == {"ok": False, "detail": "gemini-test: API error 503"}
+    assert client.get("/api/evaluation").json()["gemini"] == status.model_dump()
 
 
 def test_overview_adds_up(client):

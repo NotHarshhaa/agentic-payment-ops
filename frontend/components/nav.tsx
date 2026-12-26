@@ -4,12 +4,14 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import type { Health } from "@/lib/types";
+
 import { CommandPalette } from "./command-palette";
 import { Copilot } from "./copilot";
 import { PAGES } from "./pages";
 
 /** Clear over the hero, frosted paper everywhere else. Also owns the two panels that any page can open. */
-export function Nav({ reasoning }: { reasoning: string }) {
+export function Nav({ reasoning }: { reasoning: Health["reasoning"] }) {
   const path = usePathname();
   const overHero = path === "/";
   const [searching, setSearching] = useState(false);
@@ -69,8 +71,8 @@ export function Nav({ reasoning }: { reasoning: string }) {
             ))}
           </div>
           <div className="ml-auto flex items-center gap-2">
-            <span className={`label mr-2 hidden xl:block ${overHero ? "text-white/75" : "text-mut"}`}>
-              {reasoning === "rules" ? "Rule-based reasoning" : reasoning}
+            <span title={reasoning.detail} className={`label mr-2 hidden xl:block ${overHero ? "text-white/75" : "text-mut"}`}>
+              {!reasoning.ok ? "Gemini failing, using rules" : reasoning.detail === "rules" ? "Rule-based reasoning" : reasoning.detail}
             </span>
             <button type="button" onClick={() => setSearching(true)} className={`${control} grid-flow-col gap-2 px-3.5`} aria-label="Search" aria-keyshortcuts="Control+K Meta+K">
               <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>

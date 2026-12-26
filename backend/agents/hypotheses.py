@@ -244,6 +244,7 @@ def weigh(facts: Facts) -> tuple[RootCause, list[Hypothesis]]:
         candidate = Hypothesis(
             code=route.code,
             verdict="leading" if route is leading else "possible" if complete else "ruled_out",
+            scope=route.scope,
             reason=route.explain(facts) if complete else missing[0].absent,
             signs_found=len(route.signs) - len(missing),
             signs_needed=len(route.signs),

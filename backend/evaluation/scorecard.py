@@ -13,7 +13,16 @@ from time import perf_counter
 
 from backend.agents.tools import MemorySource
 from backend.assessment import assess
-from backend.domain import Case, Investigation, PaymentEvent, PaymentState, ProcessorState, RecoveryAction, RootCauseCode
+from backend.domain import (
+    Case,
+    Investigation,
+    PaymentEvent,
+    PaymentState,
+    ProcessorState,
+    ReasoningSource,
+    RecoveryAction,
+    RootCauseCode,
+)
 from backend.evaluation.red_team import run_attacks
 from backend.evaluation.report import (
     AttackResult,
@@ -29,6 +38,7 @@ from backend.workflows.investigation import investigate
 from data.synthetic.generator import Dataset, SyntheticGenerator, Truth
 
 RETRY = RecoveryAction.RETRY
+_MODEL_STEPS = {"evidence_investigation", "root_cause_analysis", "recovery_recommendation"}
 _LOSS_PERCENTAGES = (5, 10, 20, 30)
 _LOSS_TRIALS = 3
 
@@ -67,7 +77,11 @@ async def evaluate_platform(
 
     problems = [r for r in results if r.truth.cause is not RootCauseCode.NO_FAILURE]
     times = [r.investigation.duration_ms for r in results]
+    asked = [s for r in results for s in r.investigation.steps if s.agent in _MODEL_STEPS] if reasoner else []
+    written = sum(step.source is ReasoningSource.GEMINI for step in asked)
     figures = {
+        "model_answers": written,
+        "model_fallbacks": len(asked) - written,
         "payments": len(results),
         "events": sum(len(data.events) for data in labelled),
         "actions_correct": sum(_actions(r) == r.truth.actions for r in results),

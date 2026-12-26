@@ -93,6 +93,18 @@ def examine(cause: RootCause, state: InvestigationState) -> list[CritiqueCheck]:
         )
     )
 
+    # A ruled-out cause already fails above, and UNKNOWN has no scope to compare.
+    wrong_scope = hypothesis is not None and not ruled_out and cause.scope != hypothesis.scope
+    checks.append(
+        _check(
+            "Scope fits", not wrong_scope,
+            "It is right about whether other payments are affected.",
+            "This is a shared infrastructure problem, not one payment's."
+            if cause.scope == "transaction"
+            else "This problem belongs to this payment, not to shared infrastructure.",
+        )
+    )
+
     last = state["transaction"].events[-1].timestamp
     checks.append(
         _check(

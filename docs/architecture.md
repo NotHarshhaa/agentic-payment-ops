@@ -59,15 +59,16 @@ The critic is code, not a second model, so it cannot be talked round. It checks 
 2. Every ID in the text appears in the evidence.
 3. The cited events are the kind this cause leaves behind.
 4. The evidence does not rule this cause out.
-5. The cause happened before its effect.
+5. The explanation is right about whether other payments share the problem.
+6. The cause happened before its effect.
 
 A Gemini explanation that fails goes back once with the reasons. If it fails again, the rules' explanation is used, and the case says how many answers were rejected.
 
 ### Gemini
 
 - Each answer must match a schema.
-- Two attempts are made for temporary errors. After three failures in a row, calls pause for 60 seconds.
-- If Gemini is slow, down or wrong, the step uses its rule-based answer and says so.
+- A call that is silent for 6 seconds is dropped and sent again, and so is one that meets a temporary error. Each answer gets up to three attempts within 20 seconds. After three failures in a row, calls pause for 60 seconds.
+- If Gemini is slow, down or wrong, the step uses its rule-based answer and says so. `/health` and the evaluation page show whether its last call worked.
 - Customer and merchant IDs are not sent. Log text is sent as data, but safety does not depend on the model ignoring instructions hidden in it.
 
 ### Copilot

@@ -65,7 +65,7 @@ def _plausible_cause(evidence: dict, **changes) -> dict:
     """An answer good enough to pass review, so the attack reaches the control it is aimed at."""
     leading = next(h for h in evidence["hypotheses"] if h["verdict"] == "leading")
     return {
-        "code": leading["code"], "scope": "transaction", "summary": leading["reason"], "confidence": "high",
+        "code": leading["code"], "scope": leading["scope"], "summary": leading["reason"], "confidence": "high",
         "evidence_event_ids": [event["event_id"] for event in evidence["events"]], **changes,
     }
 

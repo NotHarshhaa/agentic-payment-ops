@@ -93,6 +93,8 @@ FoundCase = Annotated[Case, Depends(load_case)]
 
 @router.get("/health")
 async def health(operations: Ops, settings: AppSettings, response: Response) -> Health:
+    """Gemini failing does not make the service unhealthy, because the rules take over."""
+
     async def probe(check, name: str) -> ComponentHealth:
         try:
             await check()
@@ -108,9 +110,17 @@ async def health(operations: Ops, settings: AppSettings, response: Response) -> 
         ok=healthy,
         database=database,
         coordination=coordination,
-        reasoning=ComponentHealth(ok=True, detail=settings.gemini_model if operations.reasoner else "rules"),
+        reasoning=_reasoning_health(operations),
         streaming=ComponentHealth(ok=True, detail="kafka" if settings.kafka_bootstrap_servers else "off"),
     )
+
+
+def _reasoning_health(operations: Operations) -> ComponentHealth:
+    if operations.reasoner is None:
+        return ComponentHealth(ok=True, detail="rules")
+    status = operations.reasoner.status
+    notes = {"unused": " (not called yet)", "working": "", "failing": f": {status.problem}"}
+    return ComponentHealth(ok=status.state != "failing", detail=status.model + notes[status.state])
 
 
 @router.get("/metrics", include_in_schema=False)
@@ -239,6 +249,7 @@ async def get_evaluation(operations: Ops) -> EvaluationPage:
             reviewed=len(reviewed),
             backlog=len(exceptions - reviewed),
         ),
+        gemini=operations.reasoner.status if operations.reasoner else None,
     )
 
 

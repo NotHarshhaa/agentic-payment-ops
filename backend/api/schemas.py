@@ -22,6 +22,7 @@ from backend.domain import (
 )
 from backend.evaluation.report import EvaluationReport
 from backend.services.live import LiveRun
+from backend.services.llm import ModelStatus
 from backend.services.log_import import ImportProblem
 from data.synthetic.generator import Dataset, Scenario
 
@@ -223,6 +224,8 @@ class Pilot(BaseModel):
 class EvaluationPage(BaseModel):
     report: EvaluationReport | None
     pilot: Pilot
+    #: How Gemini is doing right now, or nothing when there is no key.
+    gemini: ModelStatus | None
 
 
 class ReviewRequest(BaseModel):

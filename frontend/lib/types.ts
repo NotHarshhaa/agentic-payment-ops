@@ -365,6 +365,8 @@ export interface EvaluationReport {
   policy_version: string;
   seed: number;
   reasoning: string;
+  model_answers: number;
+  model_fallbacks: number;
   payments: number;
   events: number;
   actions_correct: number;
@@ -403,6 +405,7 @@ export interface EvaluationData {
     reviewed: number;
     backlog: number;
   };
+  gemini: { model: string; state: "unused" | "working" | "failing"; answered: number; failed: number; problem: string | null } | null;
 }
 
 export interface Health {

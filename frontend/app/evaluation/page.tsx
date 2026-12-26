@@ -9,7 +9,7 @@ import type { EvaluationData } from "@/lib/types";
 export const metadata: Metadata = { title: "Evaluation" };
 
 export default async function EvaluationPage() {
-  const { report, pilot } = await get<EvaluationData>("/api/evaluation");
+  const { report, pilot, gemini } = await get<EvaluationData>("/api/evaluation");
   return (
     <div className="wrap pt-8 pb-24 sm:pt-12">
       <PageHeader title="Evaluation" action={<RunEvaluation again={report !== null} />}>
@@ -24,7 +24,7 @@ export default async function EvaluationPage() {
         </p>
       )}
       <Section title="In use here" note="Measured on this installation">
-        <PilotFigures pilot={pilot} />
+        <PilotFigures pilot={pilot} gemini={gemini} />
       </Section>
     </div>
   );
