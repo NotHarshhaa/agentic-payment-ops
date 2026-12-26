@@ -2,9 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { PageHeader } from "@/components/page-header";
-import { get } from "@/lib/api";
+import { roleNames } from "@/components/roles";
+import { allow, get } from "@/lib/api";
 import { actionSentence, count, dayAndTime, words, zoneLabel } from "@/lib/format";
-import type { Action, AuditEntry, ReviewDecision } from "@/lib/types";
+import type { Action, AuditEntry, ReviewDecision, Role } from "@/lib/types";
 
 export const metadata: Metadata = { title: "Audit" };
 
@@ -17,9 +18,12 @@ const KINDS: { label: string; value?: string }[] = [
   { label: "Decisions", value: "REVIEW_RECORDED" },
   { label: "Evaluations", value: "EVALUATION_COMPLETED" },
   { label: "New data", value: "EVENTS_INGESTED" },
+  { label: "Sign-ins", value: "SIGNED_IN" },
+  { label: "Refused sign-ins", value: "SIGN_IN_REFUSED" },
 ];
 
 export default async function AuditPage({ searchParams }: PageProps<"/audit">) {
+  const { permissions } = await allow("audit");
   const { before, action } = await searchParams;
   const kind = KINDS.find(({ value }) => value === action)?.value;
   const cursor = typeof before === "string" && /^[1-9]\d*$/.test(before) ? before : undefined;
@@ -36,7 +40,7 @@ export default async function AuditPage({ searchParams }: PageProps<"/audit">) {
           </a>
         }
       >
-        Every investigation, override and decision. Entries are only ever added.
+        Every sign-in, investigation, override and decision. Entries are only ever added.
       </PageHeader>
       <nav className="mb-4 flex flex-wrap gap-2" aria-label="Filter by entry">
         {KINDS.map(({ label, value }) => (
@@ -60,14 +64,17 @@ export default async function AuditPage({ searchParams }: PageProps<"/audit">) {
               <span>
                 <b className="text-[16px] font-[630] tracking-[-0.015em]">{words(entry.action)}</b>
                 <span className="block text-[15px] leading-snug text-mut">{describe(entry)}</span>
+                <span className="block truncate text-[14px] text-mut">By {entry.actor}</span>
               </span>
               <span className="text-[15px] md:text-right">
-                {entry.case_id ? (
+                {entry.case_id && !permissions.includes("view") ? (
+                  entry.case_id
+                ) : entry.case_id ? (
                   <Link href={`/transactions/${encodeURIComponent(entry.case_id)}`} className="font-[600] underline decoration-2 decoration-black/20 underline-offset-4 hover:decoration-hot">
                     {entry.case_id}
                   </Link>
                 ) : (
-                  <span className="text-mut">All payments</span>
+                  !entry.action.startsWith("SIGN") && <span className="text-mut">All payments</span>
                 )}
               </span>
             </li>
@@ -93,7 +100,7 @@ const DECISIONS: Record<ReviewDecision, string> = {
 
 const SOURCES: Record<string, string> = { api: "the API", live: "a live scenario", import: "imported logs", kafka: "Kafka" };
 
-function describe({ action, actor, detail }: AuditEntry): string {
+function describe({ action, detail }: AuditEntry): string {
   switch (action) {
     case "EVENTS_INGESTED":
       return `${count(Number(detail.count), "new event")} from ${SOURCES[String(detail.source)] ?? String(detail.source)}`;
@@ -108,8 +115,12 @@ function describe({ action, actor, detail }: AuditEntry): string {
     case "SAFETY_OVERRIDE":
       return `Proposed ${actionSentence(detail.proposed_actions as Action[]).toLowerCase()}, enforced ${actionSentence(detail.actions as Action[]).toLowerCase()}`;
     case "REVIEW_RECORDED":
-      return `${actor} ${DECISIONS[detail.decision as ReviewDecision]}${detail.note ? `: ${detail.note}` : ""}`;
+      return `${words(DECISIONS[detail.decision as ReviewDecision])}${detail.note ? `: ${detail.note}` : ""}`;
+    case "SIGNED_IN":
+      return `As ${roleNames(detail.roles as Role[]).toLowerCase()}${detail.provider === "demo" ? ", with a test account" : ""}`;
+    case "SIGN_IN_REFUSED":
+      return "The provider knows this person, but no role has been given to them";
     default:
-      return actor;
+      return "";
   }
 }

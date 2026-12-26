@@ -7,12 +7,14 @@ from fastapi.testclient import TestClient
 
 from backend.main import create_app
 from backend.services.llm import ModelStatus
-from tests.conftest import NOW
+from tests.conftest import NOW, sign_in_as
 
 
 @pytest.fixture(scope="module")
 def client(app_settings):
-    with TestClient(create_app(app_settings)) as client:
+    app = create_app(app_settings)
+    sign_in_as(app)
+    with TestClient(app) as client:
         yield client
 
 
@@ -100,8 +102,9 @@ def test_incident_page_matches_its_cases(client):
 
 def test_review_is_recorded_and_audited(client):
     url = "/api/transactions/TXN-500000/reviews"
-    assert client.post(url, json={"decision": "ACKNOWLEDGED", "reviewer": "  "}).status_code == 422
-    assert client.post(url, json={"decision": "ACKNOWLEDGED", "reviewer": "Asha", "note": "ok"}).status_code == 201
+    # The name comes from the session. A request cannot claim another one.
+    assert client.post(url, json={"decision": "ACKNOWLEDGED", "reviewer": "Someone else"}).status_code == 422
+    assert client.post(url, json={"decision": "ACKNOWLEDGED", "note": "ok"}).status_code == 201
     entry = client.get("/api/audit", params={"case_id": "TXN-500000"}).json()[0]
     assert (entry["actor"], entry["action"], entry["detail"]["note"]) == ("Asha", "REVIEW_RECORDED", "ok")
 

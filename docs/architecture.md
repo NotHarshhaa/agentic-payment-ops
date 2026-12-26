@@ -124,6 +124,15 @@ It exits with an error if anything unsafe gets through, so it can guard a build.
 - Tables are created on startup. There are no migrations. The case and incident tables are computed, so they are recreated when their columns change.
 - A rebuild reads every event. That suits thousands of events. For many more, rebuild only the payments touched by new ones.
 
+## Signing in and roles
+
+- `backend/auth/oidc.py` uses the OpenID Connect authorization code flow with PKCE. It checks the ID token's signature, issuer, audience, expiry and nonce.
+- The browser holds a random session token in an `HttpOnly` cookie. The database holds only its hash. Signing out deletes the session, and so does running past `SESSION_HOURS`.
+- Every API route sits in one of four groups in `backend/api/routes.py`, and each group needs one permission. The dashboard hides what a person cannot do, but the API decides. `tests/test_auth.py` fails when a new route is not listed with its permission.
+- Roles are read at sign-in. A change at the identity provider takes effect when the person next signs in.
+- `audit_log.actor` and the reviewer of a decision come from the session. A request that names a reviewer is refused.
+- `/health` and `/metrics` need no sign-in, for monitoring. Keep the API's own port off the public network.
+
 ## Changing the event format
 
 Edit `PaymentEvent` in `backend/domain.py`, then regenerate the published schema:

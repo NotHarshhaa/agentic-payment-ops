@@ -30,7 +30,7 @@ cd agentic-payment-ops
 docker compose up --build
 ```
 
-Open http://localhost:3000. A synthetic day of 395 payments loads on first start.
+Open http://localhost:3000 and choose a test account. **Admin** can do everything in the tour below. A synthetic day of 395 payments loads on first start.
 
 Gemini is optional. Without a key, built-in rules do the reasoning and every feature still works. To use it, put `GEMINI_API_KEY=your-key` in a `.env` file.
 
@@ -149,6 +149,7 @@ You need Python 3.11 or later and Node.js 22 or later.
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
+cp .env.example .env              # turns on the test accounts
 uvicorn backend.main:app
 ```
 
@@ -162,7 +163,7 @@ npm run dev
 
 ## Configuration
 
-Every setting is optional. Copy `.env.example` to `.env` and set the ones you need.
+Copy `.env.example` to `.env` and set what you need. Everything in this table is optional.
 
 | Variable | When it is not set |
 |---|---|
@@ -171,6 +172,39 @@ Every setting is optional. Copy `.env.example` to `.env` and set the ones you ne
 | `REDIS_URL` | Locks and cache stay in memory, which suits one worker |
 | `KAFKA_BOOTSTRAP_SERVERS` | Events arrive only through the API and the import page |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Traces are not exported |
+
+### Signing in
+
+Nobody can open the dashboard or call the API without signing in. There are four roles, and a person can hold several:
+
+| Role | Can do |
+|---|---|
+| Viewer | See payments, incidents and the flow map, and ask the copilot |
+| Operator | Also investigate and record decisions |
+| Admin | Also import logs, load datasets, play live scenarios and run evaluations |
+| Auditor | Read and export the audit log, and nothing else |
+
+An admin cannot read the audit log unless they are also an auditor. The log and every decision carry the name from the sign-in.
+
+**Test accounts** have no password and work only on your own computer. Docker Compose and `.env.example` turn them on with `DEMO_ACCOUNTS=true`.
+
+**Single sign-on** works with any OpenID Connect provider. Register a web application there with the redirect address `https://your-address/api/auth/callback`, then set:
+
+```env
+DEMO_ACCOUNTS=false
+PUBLIC_URL=https://your-address
+OIDC_ISSUER=https://login.example.com
+OIDC_CLIENT_ID=your-client-id
+OIDC_CLIENT_SECRET=your-client-secret
+ROLE_VIEWERS=payment-ops-viewers
+ROLE_OPERATORS=payment-ops-operators
+ROLE_ADMINS=payment-ops-admins
+ROLE_AUDITORS=internal-audit
+```
+
+Each `ROLE_` setting lists groups exactly as the provider sends them, or email addresses the provider marks as verified, separated by commas. The provider must include groups in the `groups` claim. Set `OIDC_GROUPS_CLAIM` if it uses another name. Someone in no listed group is refused.
+
+`PUBLIC_URL` must use HTTPS, so put a reverse proxy in front of the dashboard that passes the `Host` header on. Scripts that call the API need a session cookie too, because there are no API keys yet.
 
 If a port is taken, set `DASHBOARD_PORT` or `API_PORT` in `.env`. Without Docker, set `BACKEND_URL` in `frontend/.env.local` when the API is not on port 8000.
 
@@ -229,6 +263,7 @@ backend/
   safety/          The seven retry checks and policy enforcement
   workflows/       The LangGraph investigation
   evaluation/      Scoring, attacks and the simple-retry comparison
+  auth/            Single sign-on, sessions and roles
   services/        Database, Gemini, log import, simulator, Redis, Kafka
   api/             REST and streaming endpoints
 data/              Recovery policy, event schema and synthetic generator
@@ -240,7 +275,7 @@ observability/     Prometheus and Grafana configuration
 ## Limits
 
 - Use synthetic data only. Do not connect this to a live payment system.
-- There is no sign-in, and reviewer names are typed rather than verified. Keep it on your own machine or a private network.
+- A role change at the identity provider takes effect at the next sign-in, at most eight hours later. Sensitive decisions do not need a second person.
 - With a Gemini key, log details without customer or merchant IDs, and the questions you ask, are sent to Google.
 
 ## License

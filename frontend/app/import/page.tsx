@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { ImportLogs } from "@/components/import-logs";
 import { PageHeader } from "@/components/page-header";
 import { Section } from "@/components/section";
+import { allow } from "@/lib/api";
 
 export const metadata: Metadata = { title: "Import logs" };
 
@@ -14,7 +15,8 @@ const SOURCES = [
   { name: "Safety policy", fields: "transaction_id, idempotency_key, retry_limit, retry_allowed" },
 ];
 
-export default function ImportPage() {
+export default async function ImportPage() {
+  await allow("manage");
   return (
     <div className="wrap pt-8 pb-24 sm:pt-12">
       <PageHeader title="Import logs">

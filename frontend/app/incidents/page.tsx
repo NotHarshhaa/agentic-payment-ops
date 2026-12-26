@@ -2,13 +2,14 @@ import type { Metadata } from "next";
 
 import { Clusters } from "@/components/clusters";
 import { PageHeader } from "@/components/page-header";
-import { get } from "@/lib/api";
+import { allow, get } from "@/lib/api";
 import { count } from "@/lib/format";
 import type { Overview } from "@/lib/types";
 
 export const metadata: Metadata = { title: "Incidents" };
 
 export default async function IncidentsPage() {
+  await allow("view");
   const { incidents, clusters, attention_count: total } = await get<Overview>("/api/overview");
   const shared = clusters.filter((cluster) => cluster.incident_id).reduce((sum, cluster) => sum + cluster.count, 0);
   const open = incidents.filter((incident) => incident.ended_at === null).length;

@@ -100,6 +100,16 @@ class ReviewRow(Base):
     body: Mapped[dict] = mapped_column(Json)
 
 
+class SessionRow(Base):
+    """People who are signed in. The token itself is never stored, only its hash."""
+
+    __tablename__ = "sessions"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(UtcDateTime, index=True)
+    body: Mapped[dict] = mapped_column(Json)
+
+
 class EvaluationRow(Base):
     __tablename__ = "evaluations"
 

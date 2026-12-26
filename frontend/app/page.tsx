@@ -1,3 +1,5 @@
+import { redirect } from "next/navigation";
+
 import { BatchHealth } from "@/components/batch-health";
 import { Clusters } from "@/components/clusters";
 import { Counters } from "@/components/counters";
@@ -9,7 +11,7 @@ import { LoadDataset } from "@/components/load-dataset";
 import { Section } from "@/components/section";
 import { TextLink } from "@/components/text-link";
 import { VolumeChart } from "@/components/volume-chart";
-import { get } from "@/lib/api";
+import { allow, currentUser, get } from "@/lib/api";
 import { count, zoneLabel } from "@/lib/format";
 import type { CasePage, Flow, Overview } from "@/lib/types";
 
@@ -17,6 +19,9 @@ import type { CasePage, Flow, Overview } from "@/lib/types";
 const EXAMPLES = ["TXN-500000", "TXN-1001"];
 
 export default async function OverviewPage() {
+  if ((await currentUser())?.permissions.join() === "audit") redirect("/audit"); // All that an auditor has.
+  const { permissions } = await allow("view");
+  const canManage = permissions.includes("manage");
   const [overview, flow, urgent, ...examples] = await Promise.all([
     get<Overview>("/api/overview"),
     get<Flow>("/api/flow"),
@@ -28,7 +33,7 @@ export default async function OverviewPage() {
 
   return (
     <>
-      <Hero overview={overview} exampleId={exampleId} />
+      <Hero overview={overview} exampleId={exampleId} canInvestigate={permissions.includes("decide")} />
       <div className="wrap pt-10 pb-24">
         <Counters counters={overview.counters} />
 
@@ -62,16 +67,17 @@ export default async function OverviewPage() {
           </Section>
         </div>
 
-        <Section title="Watch it happen" note="Plays about 20 seconds of synthetic logs in real time">
-          <LiveScenarios />
-        </Section>
+        {canManage && (
+          <Section title="Watch it happen" note="Plays about 20 seconds of synthetic logs in real time">
+            <LiveScenarios />
+          </Section>
+        )}
 
         <footer className="mt-20 flex flex-wrap items-center justify-between gap-4 border-t border-line pt-6 text-[15px] text-mut">
           <p>
-            {count(overview.event_count, "synthetic event")}. No real payments are involved.{" "}
-            <TextLink href="/import">Import logs</TextLink>
+            {count(overview.event_count, "synthetic event")}. No real payments are involved. {canManage && <TextLink href="/import">Import logs</TextLink>}
           </p>
-          <LoadDataset />
+          {canManage && <LoadDataset />}
         </footer>
       </div>
     </>

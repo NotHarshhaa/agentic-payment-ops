@@ -7,7 +7,7 @@ import { EvidenceLanes } from "@/components/evidence-lanes";
 import { PriorityReasons } from "@/components/priority";
 import { ReviewForm } from "@/components/review-form";
 import { TextLink } from "@/components/text-link";
-import { get } from "@/lib/api";
+import { allow, get } from "@/lib/api";
 import {
   actionSentence, clock, count, dayAndTime, merchant, money, offset, stateTone, words, zoneLabel, type Tone,
 } from "@/lib/format";
@@ -24,6 +24,7 @@ const REVIEW_LABELS: Record<ReviewDecision, string> = {
 };
 
 export default async function CasePage({ params }: PageProps<"/transactions/[id]">) {
+  await allow("view");
   const { id } = await params;
   const detail = await get<CaseDetail>(`/api/transactions/${id}`);
   const { case: item, timeline, links, events, incident, investigations, reviews } = detail;
@@ -208,7 +209,7 @@ export default async function CasePage({ params }: PageProps<"/transactions/[id]
           )}
 
           <section className="card p-6">
-            <h2 className="mb-4 text-[19px] font-[660] tracking-[-0.03em]">Your decision</h2>
+            <h2 className="mb-4 text-[19px] font-[660] tracking-[-0.03em]">Decision</h2>
             <ReviewForm caseId={item.case_id} />
             {reviews.length > 0 && (
               <ul className="mt-5 space-y-3 border-t border-line pt-4 text-[15px]">

@@ -7,7 +7,8 @@ import { send } from "@/lib/client";
 import { actionSentence, money } from "@/lib/format";
 import type { CasePage } from "@/lib/types";
 
-import { PAGES } from "./pages";
+import { pagesFor } from "./pages";
+import { useCan, useUser } from "./user";
 
 interface Item {
   key: string;
@@ -19,6 +20,8 @@ interface Item {
 /** Ctrl K or ⌘ K: jump to any payment or page, or hand the text to the copilot. */
 export function CommandPalette({ open, onClose, onAsk }: { open: boolean; onClose: () => void; onAsk: (question: string) => void }) {
   const router = useRouter();
+  const user = useUser();
+  const canView = useCan("view");
   const dialog = useRef<HTMLDialogElement>(null);
   const listId = useId();
   const [query, setQuery] = useState("");
@@ -38,6 +41,7 @@ export function CommandPalette({ open, onClose, onAsk }: { open: boolean; onClos
 
   useEffect(() => {
     if (!open) return;
+    if (!canView) return setFound({ text, items: [] });
     const controller = new AbortController();
     const filter = text ? `q=${encodeURIComponent(text)}` : "needs_attention=true";
     const timer = setTimeout(async () => {
@@ -51,7 +55,7 @@ export function CommandPalette({ open, onClose, onAsk }: { open: boolean; onClos
       clearTimeout(timer);
       controller.abort();
     };
-  }, [open, text]);
+  }, [open, text, canView]);
 
   const go = (href: string) => () => {
     onClose();
@@ -64,13 +68,13 @@ export function CommandPalette({ open, onClose, onAsk }: { open: boolean; onClos
       detail: `${money(payment.amount_minor, payment.currency)}, ${actionSentence(payment.actions).toLowerCase()}`,
       run: go(`/transactions/${encodeURIComponent(payment.case_id)}`),
     })),
-    ...PAGES.filter((page) => `${page.label} ${page.detail}`.toLowerCase().includes(lower)).map((page) => ({
+    ...pagesFor(user).filter((page) => `${page.label} ${page.detail}`.toLowerCase().includes(lower)).map((page) => ({
       key: page.href,
       title: page.label,
       detail: page.detail,
       run: go(page.href),
     })),
-    ...(text
+    ...(text && canView
       ? [{ key: "ask", title: "Ask the copilot", detail: `“${text}”`, run: () => { onClose(); onAsk(text); } }]
       : []),
   ];

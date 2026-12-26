@@ -40,6 +40,7 @@ jobs:
       PAYMENTS: ${{ matrix.payments }}
       DATABASE_URL: sqlite+aiosqlite:///./log-format.db
       AUTO_SEED: "false"
+      DEMO_ACCOUNTS: "true"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -82,9 +83,10 @@ jobs:
         run: |
           python -m uvicorn backend.main:app --port 8000 > api.log 2>&1 &
           curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:8000/health
+          curl -fsS -o /dev/null -c session --json '{"role": "admin"}' http://127.0.0.1:8000/api/auth/demo
           jq --slurp '{text: (add | tojson), synthetic: true}' logs/first/*.json |
-            curl -fsS --json @- http://127.0.0.1:8000/api/import |
+            curl -fsS -b session --json @- http://127.0.0.1:8000/api/import |
             jq -e '{records, added, problems} | if .problems == [] and .added == .records then . else halt_error end'
-          curl -fsS http://127.0.0.1:8000/api/overview | jq -e --argjson n "$PAYMENTS" '.counters | if .total == $n then . else halt_error end'
+          curl -fsS -b session http://127.0.0.1:8000/api/overview | jq -e --argjson n "$PAYMENTS" '.counters | if .total == $n then . else halt_error end'
       - if: ${{ failure() }}
         run: cat api.log || true

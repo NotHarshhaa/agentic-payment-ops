@@ -14,9 +14,12 @@ from pathlib import Path
 
 import asyncpg
 import pytest
+from fastapi import FastAPI
 from sqlalchemy import make_url
 
 from backend.assessment import Assessment, assess
+from backend.auth.access import signed_in
+from backend.auth.users import Role, User
 from backend.config import PROJECT_ROOT, Settings
 from backend.domain import Case, EventType, PaymentEvent, Service
 from backend.safety.policy import RecoveryPolicy
@@ -34,6 +37,12 @@ _SERVICES = {
     "SETTLEMENT": Service.SETTLEMENT,
     "POLICY": Service.POLICY,
 }
+
+
+def sign_in_as(app: FastAPI, name: str = "Asha") -> None:
+    """Skip the sign-in for tests about other things. This person holds every role between them."""
+    user = User(provider="test", subject="s1", name=name, roles=[Role.ADMIN, Role.AUDITOR])
+    app.dependency_overrides[signed_in] = lambda: user
 
 
 class EventLog:

@@ -36,6 +36,8 @@ export default defineConfig({
       env: {
         DATABASE_URL: `sqlite+aiosqlite:///${database.replaceAll("\\", "/")}`,
         GEMINI_API_KEY: "",
+        OIDC_ISSUER: "",
+        DEMO_ACCOUNTS: "true",
         REDIS_URL: "",
         KAFKA_BOOTSTRAP_SERVERS: "",
         OTEL_EXPORTER_OTLP_ENDPOINT: "",

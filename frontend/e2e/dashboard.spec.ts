@@ -1,7 +1,21 @@
-import { test as base, expect } from "@playwright/test";
+import { test as base, expect, type Page } from "@playwright/test";
 
-/** Every test also fails if the page threw or logged an error. */
-const test = base.extend<{ errors: string[] }>({
+type Role = "viewer" | "operator" | "admin" | "auditor";
+
+async function signIn(page: Page, role: Role) {
+  expect((await page.request.post("/api/auth/demo", { data: { role } })).ok()).toBe(true);
+}
+
+/** Every test starts signed in, and also fails if the page threw or logged an error. */
+const test = base.extend<{ errors: string[]; role: Role | null; session: void }>({
+  role: ["admin", { option: true }],
+  session: [
+    async ({ page, role }, use) => {
+      if (role) await signIn(page, role);
+      await use();
+    },
+    { auto: true },
+  ],
   errors: [
     async ({ page }, use) => {
       const errors: string[] = [];
@@ -28,6 +42,7 @@ const PAGES = [
 
 for (const [path, heading] of PAGES) {
   test(`${path} loads and fits the screen`, async ({ page }) => {
+    if (path === "/audit") await signIn(page, "auditor");
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
     await page.waitForLoadState("networkidle");
@@ -93,13 +108,60 @@ test("search opens the payment that was typed, however fast Enter follows", asyn
 });
 
 test("a decision reaches the audit log", async ({ page }, info) => {
-  const reviewer = `Tester ${info.project.name} ${info.retry}`;
+  const note = `Checked on ${info.project.name} ${info.retry}`;
   await page.goto("/transactions/TXN-500000");
-  await page.getByLabel("Your name").fill(reviewer);
+  await page.getByLabel("Note").fill(note);
   await page.getByRole("button", { name: "Record decision" }).click();
   await expect(page.getByText("Recorded in the audit log.")).toBeVisible();
-  await page.goto("/audit");
-  await expect(page.getByText(reviewer).first()).toBeVisible();
+  await signIn(page, "auditor");
+  await page.goto("/audit?action=REVIEW_RECORDED");
+  const entry = page.getByRole("listitem").filter({ hasText: note });
+  await expect(entry).toContainText("By Demo admin (admin@demo.test)");
+});
+
+test.describe("signed out", () => {
+  test.use({ role: null });
+
+  test("a page asks for a sign-in, then opens, and signing out closes it again", async ({ page }) => {
+    await page.goto("/transactions?view=attention");
+    await expect(page).toHaveURL(/\/sign-in\?next=/);
+    await expect(page.getByRole("navigation", { name: "Main" })).toHaveCount(0);
+    await page.getByRole("button", { name: /^Viewer/ }).click();
+    await expect(page).toHaveURL(/\/transactions\?view=attention$/);
+    await page.getByLabel("Signed in as Demo viewer").click();
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
+    await page.goto("/");
+    await expect(page).toHaveURL(/\/sign-in/);
+  });
+});
+
+test.describe("a viewer", () => {
+  test.use({ role: "viewer" });
+
+  test("can read a case but is not offered anything that changes it", async ({ page }) => {
+    await page.goto("/transactions/TXN-500000");
+    await expect(page.getByText("An operator records the decision.")).toBeVisible();
+    await expect(page.getByRole("button", { name: /Investigate|Run again|Record decision/ })).toHaveCount(0);
+    await page.goto("/import");
+    await expect(page.getByRole("heading", { name: "Your role cannot open this" })).toBeVisible();
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Where the money goes" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Investigate a payment" })).toHaveCount(0);
+    await expect(page.getByRole("group", { name: "Load a dataset" })).toHaveCount(0);
+  });
+});
+
+test.describe("an auditor", () => {
+  test.use({ role: "auditor" });
+
+  test("lands on the audit log and sees no payments", async ({ page }) => {
+    await page.goto("/");
+    await expect(page).toHaveURL(/\/audit$/);
+    await expect(page.getByRole("button", { name: "Copilot", exact: true })).toHaveCount(0);
+    await page.goto("/transactions");
+    await expect(page.getByRole("heading", { name: "Your role cannot open this" })).toBeVisible();
+  });
 });
 
 test("an unknown payment gets a clear page", async ({ page, errors }) => {

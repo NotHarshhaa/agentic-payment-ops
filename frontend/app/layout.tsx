@@ -7,7 +7,8 @@ import type { Metadata, Viewport } from "next";
 
 import { LiveProvider } from "@/components/live";
 import { Nav } from "@/components/nav";
-import { BACKEND_URL } from "@/lib/api";
+import { UserProvider } from "@/components/user";
+import { BACKEND_URL, currentUser } from "@/lib/api";
 import type { Health } from "@/lib/types";
 
 export const metadata: Metadata = {
@@ -27,14 +28,17 @@ async function reasoning(): Promise<Health["reasoning"]> {
 }
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const user = await currentUser().catch(() => null); // The page itself reports that the API is down.
   return (
     <html lang="en">
       <body>
         <MotionConfig reducedMotion="user">
-          <LiveProvider>
-            <Nav reasoning={await reasoning()} />
-            <main>{children}</main>
-          </LiveProvider>
+          <UserProvider user={user}>
+            <LiveProvider>
+              {user && <Nav user={user} reasoning={await reasoning()} />}
+              <main>{children}</main>
+            </LiveProvider>
+          </UserProvider>
         </MotionConfig>
       </body>
     </html>

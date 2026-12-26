@@ -5,7 +5,7 @@ import { Filters } from "@/components/filters";
 import { PageHeader } from "@/components/page-header";
 import { PaymentTable } from "@/components/payment-table";
 import { TextLink } from "@/components/text-link";
-import { get } from "@/lib/api";
+import { allow, get } from "@/lib/api";
 import { filterHref, parseFilters } from "@/lib/filters";
 import { count, words } from "@/lib/format";
 import type { CasePage } from "@/lib/types";
@@ -15,6 +15,7 @@ export const metadata: Metadata = { title: "Payments" };
 const PAGE_SIZE = 25;
 
 export default async function PaymentsPage({ searchParams }: PageProps<"/transactions">) {
+  await allow("view");
   const params = await searchParams;
   const values = parseFilters(params);
   const page = Math.max(1, Number.parseInt(String(params.page ?? "1"), 10) || 1);

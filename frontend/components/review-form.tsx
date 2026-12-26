@@ -3,7 +3,10 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
+import { message, send } from "@/lib/client";
 import type { ReviewDecision } from "@/lib/types";
+
+import { useCan, useUser } from "./user";
 
 const DECISIONS: { value: ReviewDecision; label: string }[] = [
   { value: "ACKNOWLEDGED", label: "Agree" },
@@ -13,6 +16,9 @@ const DECISIONS: { value: ReviewDecision; label: string }[] = [
 
 export function ReviewForm({ caseId }: { caseId: string }) {
   const router = useRouter();
+  const user = useUser();
+  const canDecide = useCan("decide");
+  const [problem, setProblem] = useState("");
   const [decision, setDecision] = useState<ReviewDecision>("ACKNOWLEDGED");
   const [state, setState] = useState<"ready" | "saving" | "saved" | "failed">("ready");
   const [, startTransition] = useTransition();
@@ -23,19 +29,17 @@ export function ReviewForm({ caseId }: { caseId: string }) {
     const data = new FormData(form);
     setState("saving");
     try {
-      const response = await fetch(`/api/transactions/${encodeURIComponent(caseId)}/reviews`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ decision, reviewer: data.get("reviewer"), note: data.get("note") }),
-      });
-      if (!response.ok) return setState("failed");
+      await send(`/transactions/${encodeURIComponent(caseId)}/reviews`, { decision, note: data.get("note") });
       setState("saved");
       (form.elements.namedItem("note") as HTMLTextAreaElement).value = "";
       startTransition(() => router.refresh());
-    } catch {
+    } catch (error) {
+      setProblem(message(error));
       setState("failed");
     }
   }
+
+  if (!canDecide) return <p className="text-[15px] text-mut">Your role can read this case. An operator records the decision.</p>;
 
   const field = "w-full rounded-[14px] bg-soft px-4 text-[15.5px] placeholder:text-mut";
   return (
@@ -54,15 +58,14 @@ export function ReviewForm({ caseId }: { caseId: string }) {
           </label>
         ))}
       </fieldset>
-      <input name="reviewer" required pattern=".*\S.*" maxLength={80} placeholder="Your name" aria-label="Your name" className={`${field} h-12`} />
       <textarea name="note" rows={3} maxLength={1000} placeholder="Note (optional)" aria-label="Note" className={`${field} block py-3`} />
       <button disabled={state === "saving"} className="h-12 w-full rounded-[16px] bg-ink text-[15.5px] font-[640] text-white transition-colors hover:bg-black disabled:opacity-60">
         {state === "saving" ? "Recording…" : "Record decision"}
       </button>
       <p role="status" className={`text-[14.5px] ${state === "failed" ? "text-critical" : "text-mut"}`}>
         {state === "saved" && "Recorded in the audit log."}
-        {state === "failed" && "Not recorded. Check that the API is running, then try again."}
-        {(state === "ready" || state === "saving") && "This is written to the audit log. It does not change the payment."}
+        {state === "failed" && `Not recorded. ${problem}`}
+        {(state === "ready" || state === "saving") && `This is written to the audit log as ${user?.name}. It does not change the payment.`}
       </p>
     </form>
   );

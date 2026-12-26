@@ -4,15 +4,18 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { Health } from "@/lib/types";
+import type { Health, User } from "@/lib/types";
 
 import { CommandPalette } from "./command-palette";
 import { Copilot } from "./copilot";
-import { PAGES } from "./pages";
+import { pagesFor } from "./pages";
+import { UserMenu } from "./user-menu";
 
 /** Clear over the hero, frosted paper everywhere else. Also owns the two panels that any page can open. */
-export function Nav({ reasoning }: { reasoning: Health["reasoning"] }) {
+export function Nav({ user, reasoning }: { user: User; reasoning: Health["reasoning"] }) {
   const path = usePathname();
+  const pages = pagesFor(user);
+  const canView = user.permissions.includes("view");
   const overHero = path === "/";
   const [searching, setSearching] = useState(false);
   const [asking, setAsking] = useState(false);
@@ -42,6 +45,7 @@ export function Nav({ reasoning }: { reasoning: Health["reasoning"] }) {
     overHero ? "bg-white/14 text-white hover:bg-white/24" : "bg-white text-ink hover:bg-[#ebe5da]"
   }`;
 
+  if (path === "/sign-in") return null; // The session has ended, and this is what is left of it.
   return (
     <>
       <header
@@ -57,7 +61,7 @@ export function Nav({ reasoning }: { reasoning: Health["reasoning"] }) {
             </svg>
           </Link>
           <div className="hidden items-center gap-6 lg:flex">
-            {PAGES.filter((page) => page.main).map(({ href, label }) => (
+            {pages.filter((page) => page.main).map(({ href, label }) => (
               <Link
                 key={href}
                 href={href}
@@ -71,7 +75,7 @@ export function Nav({ reasoning }: { reasoning: Health["reasoning"] }) {
             ))}
           </div>
           <div className="ml-auto flex items-center gap-2">
-            <span title={reasoning.detail} className={`label mr-2 hidden xl:block ${overHero ? "text-white/75" : "text-mut"}`}>
+            <span title={reasoning.detail} className={`label mr-2 hidden 2xl:block ${overHero ? "text-white/75" : "text-mut"}`}>
               {!reasoning.ok ? "Gemini failing, using rules" : reasoning.detail === "rules" ? "Rule-based reasoning" : reasoning.detail}
             </span>
             <button type="button" onClick={() => setSearching(true)} className={`${control} grid-flow-col gap-2 px-3.5`} aria-label="Search" aria-keyshortcuts="Control+K Meta+K">
@@ -81,9 +85,12 @@ export function Nav({ reasoning }: { reasoning: Health["reasoning"] }) {
               </svg>
               <span className="label hidden sm:block">Ctrl K</span>
             </button>
-            <button ref={askButton} type="button" onClick={() => setAsking((open) => !open)} aria-expanded={asking} className={`${control} px-4.5`}>
-              Copilot
-            </button>
+            {canView && (
+              <button ref={askButton} type="button" onClick={() => setAsking((open) => !open)} aria-expanded={asking} className={`${control} px-4.5`}>
+                Copilot
+              </button>
+            )}
+            <UserMenu user={user} control={control} />
             <details ref={menu} className="relative lg:hidden">
               <summary className={`${control} w-10 list-none [&::-webkit-details-marker]:hidden`} aria-label="Menu">
                 <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
@@ -91,7 +98,7 @@ export function Nav({ reasoning }: { reasoning: Health["reasoning"] }) {
                 </svg>
               </summary>
               <ul className="absolute top-12 right-0 w-60 rounded-[22px] bg-white p-2 text-ink shadow-[0_26px_54px_-18px_rgb(20_10_30/0.45)]">
-                {PAGES.map(({ href, label }) => (
+                {pages.map(({ href, label }) => (
                   <li key={href}>
                     <Link
                       href={href}
@@ -115,7 +122,7 @@ export function Nav({ reasoning }: { reasoning: Health["reasoning"] }) {
           setAsking(true);
         }}
       />
-      <Copilot open={asking} question={question} onAsked={() => setQuestion(null)} onClose={closeCopilot} />
+      {canView && <Copilot open={asking} question={question} onAsked={() => setQuestion(null)} onClose={closeCopilot} />}
     </>
   );
 }

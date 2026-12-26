@@ -6,6 +6,8 @@ import { createContext, use, useCallback, useEffect, useRef, useState } from "re
 import { message, send } from "@/lib/client";
 import type { LiveRun, LiveScenario, Pulse } from "@/lib/types";
 
+import { useCan } from "./user";
+
 const IDLE_MS = 6000;
 const LIVE_MS = 1500;
 
@@ -24,8 +26,10 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   const [run, setRun] = useState<LiveRun | null>(null);
   const version = useRef<number | null>(null);
   const [fast, setFast] = useState(false);
+  const watching = useCan("view");
 
   useEffect(() => {
+    if (!watching) return;
     let timer: ReturnType<typeof setTimeout>;
     let stopped = false;
     async function check() {
@@ -48,7 +52,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [fast, router]);
+  }, [fast, router, watching]);
 
   const play = useCallback(async (scenario: LiveScenario) => {
     try {

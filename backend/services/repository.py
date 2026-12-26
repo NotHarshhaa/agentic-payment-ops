@@ -10,6 +10,7 @@ from sqlalchemy import delete, func, insert, or_, select, text
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from backend.auth.users import User
 from backend.correlation.engine import INFRASTRUCTURE_EVENTS
 from backend.domain import (
     AuditEntry,
@@ -32,6 +33,7 @@ from backend.services.database import (
     IncidentRow,
     InvestigationRow,
     ReviewRow,
+    SessionRow,
 )
 
 #: Keeps each statement under the bound-parameter limits of both databases.
@@ -243,6 +245,23 @@ class Repository:
             row = await session.get(IncidentRow, incident_id)
             return Incident.model_validate(row.body) if row else None
 
+    # --- Sessions ----------------------------------------------------------------------------
+
+    async def add_session(self, token_hash: str, user: User, *, expires_at: datetime) -> None:
+        body = user.model_dump(mode="json", exclude={"permissions"})
+        async with self._session.begin() as session:
+            await session.execute(delete(SessionRow).where(SessionRow.expires_at <= datetime.now(UTC)))
+            session.add(SessionRow(token_hash=token_hash, expires_at=expires_at, body=body))
+
+    async def get_session(self, token_hash: str, *, now: datetime) -> User | None:
+        async with self._session() as session:
+            row = await session.get(SessionRow, token_hash)
+            return User.model_validate(row.body) if row and row.expires_at > now else None
+
+    async def delete_session(self, token_hash: str) -> None:
+        async with self._session.begin() as session:
+            await session.execute(delete(SessionRow).where(SessionRow.token_hash == token_hash))
+
     # --- Investigations, reviews and audit ---------------------------------------------------
 
     async def save_investigation(self, investigation: Investigation, audit: list[tuple[str, dict]], actor: str) -> None:
@@ -277,11 +296,11 @@ class Repository:
         async with self._session() as session:
             return set(await session.scalars(select(ReviewRow.case_id).distinct()))
 
-    async def add_review(self, review: Review) -> None:
+    async def add_review(self, review: Review, *, subject: str) -> None:
         async with self._session.begin() as session:
             body = review.model_dump(mode="json")
             session.add(ReviewRow(case_id=review.case_id, created_at=review.created_at, body=body))
-            detail = {"decision": review.decision.value, "note": review.note}
+            detail = {"decision": review.decision.value, "note": review.note, "subject": subject}
             session.add(_audit_row(review.reviewer, "REVIEW_RECORDED", review.case_id, detail))
 
     async def list_reviews(self, case_id: str) -> list[Review]:
@@ -289,7 +308,7 @@ class Repository:
         async with self._session() as session:
             return [Review.model_validate(body) for body in await session.scalars(statement)]
 
-    async def add_evaluation(self, report: EvaluationReport) -> None:
+    async def add_evaluation(self, report: EvaluationReport, *, actor: str) -> None:
         """Store a report and the audit entry that announces it."""
         summary = {
             "policy_version": report.policy_version,
@@ -301,7 +320,7 @@ class Repository:
         }
         async with self._session.begin() as session:
             session.add(EvaluationRow(policy_version=report.policy_version, body=report.model_dump(mode="json")))
-            session.add(_audit_row("evaluation", "EVALUATION_COMPLETED", None, summary))
+            session.add(_audit_row(actor, "EVALUATION_COMPLETED", None, summary))
 
     async def latest_evaluation(self, policy_version: str) -> EvaluationReport | None:
         """The last report on this policy. A report on another policy says nothing about this one."""

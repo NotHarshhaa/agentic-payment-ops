@@ -19,7 +19,7 @@ class EvaluationFailed(Exception):
     pass
 
 
-async def run_evaluation(coordinator: Coordinator, repository: Repository, seed: int) -> EvaluationReport:
+async def run_evaluation(coordinator: Coordinator, repository: Repository, seed: int, *, actor: str) -> EvaluationReport:
     async with coordinator.lock("evaluation", ttl=_TIMEOUT_SECONDS):
         try:
             process = await asyncio.to_thread(
@@ -34,5 +34,5 @@ async def run_evaluation(coordinator: Coordinator, repository: Repository, seed:
             logger.error("Evaluation failed: %s", process.stderr.decode(errors="replace")[-2000:])
             raise EvaluationFailed("it stopped early")
         report = EvaluationReport.model_validate_json(process.stdout)
-        await repository.add_evaluation(report)
+        await repository.add_evaluation(report, actor=actor)
         return report

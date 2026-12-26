@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { signInAgain } from "@/lib/client";
 import type { AgentStep, Investigation } from "@/lib/types";
 
 type Message =
@@ -39,6 +40,8 @@ export function useInvestigation(onDone?: (result: Investigation) => void) {
           method: "POST",
           signal: controller.signal,
         });
+        if (response.status === 401) return signInAgain();
+        if (response.status === 403) return fail("Your role does not allow this.");
         if (response.status === 404) return fail(`No payment has the ID ${caseId}. Check it and try again.`);
         if (!response.ok || !response.body) return fail("The API did not respond. Check that the backend is running.");
 

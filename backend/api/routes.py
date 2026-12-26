@@ -38,6 +38,8 @@ from backend.api.schemas import (
     StepMessage,
 )
 from backend.assessment import assess
+from backend.auth.access import CurrentUser, requires
+from backend.auth.users import Permission
 from backend.config import Settings
 from backend.correlation.engine import correlate
 from backend.correlation.timeline import reconstruct
@@ -63,7 +65,11 @@ from backend.services.simulator import SimulationRequest, SimulationResult, simu
 from backend.workflows.investigation import surrounding_infrastructure
 
 router = APIRouter()
-api = APIRouter(prefix="/api")
+# Every route belongs to exactly one of these, and so needs exactly one permission.
+viewing = APIRouter(prefix="/api", dependencies=[requires(Permission.VIEW)])
+deciding = APIRouter(prefix="/api", dependencies=[requires(Permission.DECIDE)])
+managing = APIRouter(prefix="/api", dependencies=[requires(Permission.MANAGE)])
+auditing = APIRouter(prefix="/api", dependencies=[requires(Permission.AUDIT)])
 
 _CACHE_SECONDS = 5
 
@@ -133,7 +139,7 @@ async def metrics() -> Response:
 # --- Reading --------------------------------------------------------------------------------------
 
 
-@api.get("/overview")
+@viewing.get("/overview")
 async def overview(operations: Ops) -> Overview:
     if cached := await operations.coordinator.get(OVERVIEW_CACHE_KEY):
         return Overview.model_validate(cached)
@@ -144,7 +150,7 @@ async def overview(operations: Ops) -> Overview:
     return result
 
 
-@api.get("/flow")
+@viewing.get("/flow")
 async def flow(operations: Ops) -> Flow:
     """Every payment's place on the route from merchant to settlement."""
     if cached := await operations.coordinator.get(FLOW_CACHE_KEY):
@@ -154,7 +160,7 @@ async def flow(operations: Ops) -> Flow:
     return result
 
 
-@api.get("/transactions")
+@viewing.get("/transactions")
 async def list_transactions(
     operations: Ops,
     status: CaseStatus | None = None,
@@ -174,7 +180,7 @@ async def list_transactions(
     return CasePage(items=[CaseSummary.of(case) for case in cases], total=total, limit=limit, offset=offset)
 
 
-@api.get("/transactions/{case_id}")
+@viewing.get("/transactions/{case_id}")
 async def get_transaction(case: FoundCase, operations: Ops) -> CaseDetail:
     repository = operations.repository
     events = await repository.events_by_id(case.event_ids)
@@ -191,19 +197,19 @@ async def get_transaction(case: FoundCase, operations: Ops) -> CaseDetail:
     )
 
 
-@api.get("/transactions/{case_id}/brief", response_class=PlainTextResponse)
+@viewing.get("/transactions/{case_id}/brief", response_class=PlainTextResponse)
 async def get_brief(case: FoundCase, operations: Ops) -> PlainTextResponse:
     """The case as a Markdown file, ready to attach to a ticket."""
     text = case_brief(await get_transaction(case, operations))
     return PlainTextResponse(text, media_type="text/markdown; charset=utf-8", headers=_download(f"{case.case_id}.md"))
 
 
-@api.get("/incidents")
+@viewing.get("/incidents")
 async def list_incidents(operations: Ops) -> list[Incident]:
     return await operations.repository.list_incidents()
 
 
-@api.get("/incidents/{incident_id}")
+@viewing.get("/incidents/{incident_id}")
 async def get_incident(incident_id: str, operations: Ops) -> IncidentDetail:
     repository = operations.repository
     incident = await repository.get_incident(incident_id)
@@ -219,7 +225,7 @@ async def get_incident(incident_id: str, operations: Ops) -> IncidentDetail:
     )
 
 
-@api.get("/audit")
+@auditing.get("/audit")
 async def list_audit(
     operations: Ops,
     case_id: str | None = None,
@@ -230,19 +236,19 @@ async def list_audit(
     return await operations.repository.list_audit(case_id=case_id, action=action, before=before, limit=limit)
 
 
-@api.get("/audit/export")
+@auditing.get("/audit/export")
 async def export_audit(operations: Ops) -> Response:
     """The newest 10,000 audit entries as CSV."""
     entries = await operations.repository.list_audit(limit=10_000)
     return Response(audit_csv(entries), media_type="text/csv; charset=utf-8", headers=_download("audit-log.csv"))
 
 
-@api.get("/pulse")
+@viewing.get("/pulse")
 async def pulse(operations: Ops) -> Pulse:
     return Pulse(version=operations.version, live=operations.live.run)
 
 
-@api.get("/evaluation")
+@viewing.get("/evaluation")
 async def get_evaluation(operations: Ops) -> EvaluationPage:
     """The last evaluation, and what has been measured on this installation."""
     repository = operations.repository
@@ -265,7 +271,7 @@ async def get_evaluation(operations: Ops) -> EvaluationPage:
     )
 
 
-@api.get("/policy")
+@viewing.get("/policy")
 async def get_policy(operations: Ops) -> RecoveryPolicy:
     return operations.policy
 
@@ -273,20 +279,20 @@ async def get_policy(operations: Ops) -> RecoveryPolicy:
 # --- Acting ---------------------------------------------------------------------------------------
 
 
-@api.post("/transactions/{case_id}/investigate")
-async def investigate(case: FoundCase, operations: Ops) -> Investigation:
-    result = [item async for item in operations.investigate(case, actor="dashboard")][-1]
+@deciding.post("/transactions/{case_id}/investigate")
+async def investigate(case: FoundCase, operations: Ops, user: CurrentUser) -> Investigation:
+    result = [item async for item in operations.investigate(case, actor=user.label)][-1]
     assert isinstance(result, Investigation)
     return result
 
 
-@api.post("/transactions/{case_id}/investigate/stream")
-async def investigate_stream(case: FoundCase, operations: Ops) -> StreamingResponse:
+@deciding.post("/transactions/{case_id}/investigate/stream")
+async def investigate_stream(case: FoundCase, operations: Ops, user: CurrentUser) -> StreamingResponse:
     """Server-sent events: one `step` per agent, then one `investigation`, or an `error`."""
 
     async def messages() -> AsyncIterator[str]:
         try:
-            async for item in operations.investigate(case, actor="dashboard"):
+            async for item in operations.investigate(case, actor=user.label):
                 if isinstance(item, Investigation):
                     yield f'data: {{"type":"investigation","investigation":{item.model_dump_json()}}}\n\n'
                 else:
@@ -301,49 +307,52 @@ async def investigate_stream(case: FoundCase, operations: Ops) -> StreamingRespo
     )
 
 
-@api.post("/transactions/{case_id}/reviews", status_code=201)
-async def add_review(case: FoundCase, body: ReviewRequest, operations: Ops) -> Review:
+@deciding.post("/transactions/{case_id}/reviews", status_code=201)
+async def add_review(case: FoundCase, body: ReviewRequest, operations: Ops, user: CurrentUser) -> Review:
     """Record a person's decision. It is written to the audit log and changes nothing else."""
     review = Review(
         case_id=case.case_id,
         decision=body.decision,
-        reviewer=body.reviewer.strip(),
+        reviewer=user.label,
         note=body.note.strip(),
         created_at=datetime.now(UTC),
     )
-    await operations.repository.add_review(review)
+    await operations.repository.add_review(review, subject=user.subject)
     return review
 
 
-@api.post("/events", status_code=202)
-async def ingest_events(body: IngestRequest, operations: Ops) -> IngestResult:
-    added = await operations.ingest(body.events, source="api")
+@managing.post("/events", status_code=202)
+async def ingest_events(body: IngestRequest, operations: Ops, user: CurrentUser) -> IngestResult:
+    added = await operations.ingest(body.events, source="api", actor=user.label)
     return IngestResult(received=len(body.events), added=added)
 
 
-@api.post("/synthetic/dataset", status_code=201)
-async def load_dataset(body: DatasetRequest, operations: Ops, settings: AppSettings) -> IngestResult:
+@managing.post("/synthetic/dataset", status_code=201)
+async def load_dataset(
+    body: DatasetRequest, operations: Ops, settings: AppSettings, user: CurrentUser
+) -> IngestResult:
     """Replace all data with a fresh synthetic dataset."""
     seed = settings.synthetic_seed if body.seed is None else body.seed
     if operations.live.is_running:
         raise HTTPException(409, "A live scenario is running. Wait for it to finish.")
-    added = await operations.load_synthetic_dataset(seed, actor="dashboard", dataset=body.dataset)
+    added = await operations.load_synthetic_dataset(seed, actor=user.label, dataset=body.dataset)
     return IngestResult(received=added, added=added)
 
 
-@api.post("/import/preview")
+@managing.post("/import/preview")
 async def preview_import(body: ImportRequest, operations: Ops) -> ImportReport:
     """Read raw logs and show what they would add, without storing anything."""
     return _import_report(read_logs(body.text, on=body.on or datetime.now(UTC).date()), operations.policy, added=0)
 
 
-@api.post("/import", status_code=201)
-async def import_logs(body: ImportRequest, operations: Ops) -> ImportReport:
+@managing.post("/import", status_code=201)
+async def import_logs(body: ImportRequest, operations: Ops, user: CurrentUser) -> ImportReport:
     """Store the readable records. Importing the same file twice adds nothing."""
     logs = read_logs(body.text, on=body.on or datetime.now(UTC).date())
     if not logs.events:
         raise HTTPException(422, "None of these records could be read.")
-    return _import_report(logs, operations.policy, added=await operations.ingest(logs.events, source="import"))
+    added = await operations.ingest(logs.events, source="import", actor=user.label)
+    return _import_report(logs, operations.policy, added=added)
 
 
 def _import_report(logs: ImportPreview, policy: RecoveryPolicy, *, added: int) -> ImportReport:
@@ -355,31 +364,31 @@ def _import_report(logs: ImportPreview, policy: RecoveryPolicy, *, added: int) -
     )
 
 
-@api.post("/live", status_code=202)
-async def start_live(body: LiveRequest, operations: Ops) -> LiveRun:
+@managing.post("/live", status_code=202)
+async def start_live(body: LiveRequest, operations: Ops, user: CurrentUser) -> LiveRun:
     """Play a short synthetic incident in real time."""
     if operations.live.is_running:
         raise HTTPException(409, "A live scenario is already running.")
-    return await operations.live.start(body.scenario, actor="dashboard")
+    return await operations.live.start(body.scenario, actor=user.label)
 
 
-@api.post("/simulate")
+@viewing.post("/simulate")
 async def run_simulation(body: SimulationRequest, operations: Ops) -> SimulationResult:
     """Show what the safety engine would decide for an imaginary payment. Nothing is stored."""
     return await simulate(body, operations.policy)
 
 
-@api.post("/copilot")
+@viewing.post("/copilot")
 async def ask_copilot(body: Question, operations: Ops) -> CopilotAnswer:
     """Answer a question about the live data. It can look things up and nothing else."""
     return await ask(body.question, body.history, operations.repository, operations.policy, operations.reasoner)
 
 
-@api.post("/evaluation")
-async def evaluate_now(operations: Ops, settings: AppSettings) -> EvaluationReport:
+@managing.post("/evaluation")
+async def evaluate_now(operations: Ops, settings: AppSettings, user: CurrentUser) -> EvaluationReport:
     """Score the platform against labelled payments and attack it. Takes under a minute."""
     try:
-        return await run_evaluation(operations.coordinator, operations.repository, settings.synthetic_seed)
+        return await run_evaluation(operations.coordinator, operations.repository, settings.synthetic_seed, actor=user.label)
     except EvaluationFailed as error:
         raise HTTPException(503, f"The evaluation did not finish: {error}.") from error
 
@@ -389,4 +398,5 @@ def _download(filename: str) -> dict[str, str]:
     return {"Content-Disposition": f'attachment; filename="{safe}"'}
 
 
-router.include_router(api)
+for group in (viewing, deciding, managing, auditing):
+    router.include_router(group)

@@ -8,7 +8,7 @@ import { InvestigationCard } from "./investigation-card";
 
 const TILES: Action[] = ["RECONCILE", "RETRY", "HOLD_FOR_VERIFICATION", "ESCALATE"];
 
-export function Hero({ overview, exampleId }: { overview: Overview; exampleId: string | null }) {
+export function Hero({ overview, exampleId, canInvestigate }: { overview: Overview; exampleId: string | null; canInvestigate: boolean }) {
   const byAction = new Map<Action, number>();
   for (const group of overview.action_groups) {
     const action = mainAction(group.actions);
@@ -64,7 +64,7 @@ export function Hero({ overview, exampleId }: { overview: Overview; exampleId: s
               ))}
             </ul>
           </div>
-          <InvestigationCard exampleId={exampleId} />
+          {canInvestigate && <InvestigationCard exampleId={exampleId} />}
           <p className="label px-2 text-white/75">Synthetic data only. Nothing here can move money.</p>
         </div>
       </div>

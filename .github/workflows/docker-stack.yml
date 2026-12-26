@@ -50,23 +50,31 @@ jobs:
           curl -fsS http://localhost:8000/health |
             jq -e 'if [.ok, .database.detail, .coordination.detail, .streaming.detail] == [true, "postgresql", "redis", "kafka"] then . else halt_error end'
 
+      - name: Nobody gets in without signing in
+        run: |
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://localhost:3000/api/overview)" = 401
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://localhost:8000/api/overview)" = 401
+          for port in 3000 8000; do
+            curl -fsS -o /dev/null -c "admin-$port" --json '{"role": "admin"}' "http://localhost:$port/api/auth/demo"
+          done
+
       - name: The dashboard shows the synthetic day
         run: |
-          curl -fsS http://localhost:3000/api/overview | jq -e '.counters | if .total == 395 then . else halt_error end'
-          for page in / /transactions /transactions/TXN-500000 /incidents /simulator /evaluation /import /audit; do
-            curl -fsS -o /dev/null -w "%{http_code} $page\n" "http://localhost:3000$page"
+          curl -fsS -b admin-3000 http://localhost:3000/api/overview | jq -e '.counters | if .total == 395 then . else halt_error end'
+          for page in / /transactions /transactions/TXN-500000 /incidents /flow /simulator /evaluation /import; do
+            curl -fsS -b admin-3000 -o /dev/null -w "%{http_code} $page\n" "http://localhost:3000$page"
           done
 
       - name: A charged payment is not retried
         run: |
-          curl -fsS -X POST http://localhost:3000/api/transactions/TXN-500000/investigate |
+          curl -fsS -b admin-3000 -X POST http://localhost:3000/api/transactions/TXN-500000/investigate |
             jq -e '.recommendation.actions | if . == ["DO_NOT_RETRY", "RECONCILE"] then . else halt_error end'
 
       - name: An event sent to Kafka becomes a payment
         run: |
           jq -nc '{event_id: "ci-1", transaction_id: "TXN-CI", timestamp: (now | todate), service: "payment-service", event_type: "PAYMENT_INITIATED", synthetic: true}' |
             docker compose exec -T kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 --topic payment-events
-          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://localhost:8000/api/transactions/TXN-CI | jq -e .case.case_id
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -b admin-8000 http://localhost:8000/api/transactions/TXN-CI | jq -e .case.case_id
 
       - name: Prometheus, Grafana and Jaeger receive data
         run: |

@@ -12,9 +12,15 @@ export async function send<T>(path: string, body?: unknown, signal?: AbortSignal
     if (signal?.aborted) throw error;
     throw new Error("The dashboard could not be reached. Check your connection.");
   }
+  if (response.status === 401) signInAgain();
   const result: unknown = await response.json().catch(() => null);
   if (!response.ok) throw new Error(reason(result) ?? "The API did not accept that. Try again.");
   return result as T;
+}
+
+/** The session has ended. Loads a new page, so nothing from the old session stays on screen. */
+export function signInAgain() {
+  if (location.pathname !== "/sign-in") location.assign(`/sign-in?next=${encodeURIComponent(location.pathname + location.search)}`);
 }
 
 function reason(result: unknown): string | null {

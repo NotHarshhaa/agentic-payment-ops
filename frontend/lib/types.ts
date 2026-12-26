@@ -440,6 +440,24 @@ export interface EvaluationData {
   gemini: { model: string; state: "unused" | "working" | "failing"; answered: number; failed: number; problem: string | null } | null;
 }
 
+export type Permission = "view" | "decide" | "manage" | "audit";
+
+export type Role = "viewer" | "operator" | "admin" | "auditor";
+
+export interface User {
+  provider: string;
+  subject: string;
+  name: string;
+  email: string | null;
+  roles: Role[];
+  permissions: Permission[];
+}
+
+export interface SignInOptions {
+  sso: boolean;
+  demo: User[];
+}
+
 export interface Health {
   ok: boolean;
   reasoning: { ok: boolean; detail: string };

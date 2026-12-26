@@ -3,16 +3,17 @@ import type { Metadata } from "next";
 import { PilotFigures, Report, RunEvaluation } from "@/components/evaluation";
 import { PageHeader } from "@/components/page-header";
 import { Section } from "@/components/section";
-import { get } from "@/lib/api";
+import { allow, get } from "@/lib/api";
 import type { EvaluationData } from "@/lib/types";
 
 export const metadata: Metadata = { title: "Evaluation" };
 
 export default async function EvaluationPage() {
+  const { permissions } = await allow("view");
   const { report, pilot, gemini } = await get<EvaluationData>("/api/evaluation");
   return (
     <div className="wrap pt-8 pb-24 sm:pt-12">
-      <PageHeader title="Evaluation" action={<RunEvaluation again={report !== null} />}>
+      <PageHeader title="Evaluation" action={permissions.includes("manage") && <RunEvaluation again={report !== null} />}>
         Runs the real agents on payments whose outcome is already known, then tries to break them.
       </PageHeader>
       {report ? (

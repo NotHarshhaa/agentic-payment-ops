@@ -44,12 +44,12 @@ class Operations:
     def __post_init__(self) -> None:
         self.live = LivePlayer(self)
 
-    async def ingest(self, events: Iterable[PaymentEvent], *, source: str) -> int:
+    async def ingest(self, events: Iterable[PaymentEvent], *, source: str, actor: str = "system") -> int:
         """Store new events and refresh every case. Sending the same event twice is harmless."""
         added = await self.repository.add_events(events)
         if added:
             EVENTS_INGESTED.labels(source).inc(added)
-            await self.repository.add_audit("system", "EVENTS_INGESTED", {"count": added, "source": source})
+            await self.repository.add_audit(actor, "EVENTS_INGESTED", {"count": added, "source": source})
             await self.rebuild()
         return added
 

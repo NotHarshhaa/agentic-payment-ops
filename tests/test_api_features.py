@@ -11,12 +11,15 @@ from fastapi.testclient import TestClient
 from backend.main import create_app
 from backend.services import evaluator
 from backend.services.llm import LLMError
+from tests.conftest import sign_in_as
 from tests.test_import_and_simulation import RAW
 
 
 @pytest.fixture(scope="module")
 def client(app_settings):
-    with TestClient(create_app(app_settings)) as client:
+    app = create_app(app_settings)
+    sign_in_as(app)
+    with TestClient(app) as client:
         client.post("/api/synthetic/dataset", json={"dataset": "batch"})
         yield client
 
@@ -145,7 +148,9 @@ def test_simulation_stores_nothing(client):
 
 def test_exports(client):
     client.post("/api/transactions/TXN-1001/investigate")
-    client.post("/api/transactions/TXN-1001/reviews", json={"decision": "ACKNOWLEDGED", "reviewer": "=cmd()", "note": "a|b"})
+    sign_in_as(client.app, "=cmd()")
+    client.post("/api/transactions/TXN-1001/reviews", json={"decision": "ACKNOWLEDGED", "note": "a|b"})
+    sign_in_as(client.app)
     brief = client.get("/api/transactions/TXN-1001/brief")
     assert 'filename="TXN-1001.md"' in brief.headers["content-disposition"]
     assert "do not retry, reconcile" in brief.text and "## Root cause" in brief.text and "a\\|b" in brief.text

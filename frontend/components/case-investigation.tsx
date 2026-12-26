@@ -11,6 +11,7 @@ import { ToneIcon } from "./badges";
 import { Citations } from "./citations";
 import { Progress } from "./progress";
 import { useInvestigation, type Run } from "./use-investigation";
+import { useCan } from "./user";
 
 /** Runs the agents for one case, and shows the latest saved result. */
 export function CaseInvestigation({
@@ -21,6 +22,7 @@ export function CaseInvestigation({
   timeline: TimelineEntry[];
 }) {
   const router = useRouter();
+  const canInvestigate = useCan("decide");
   const { run, start } = useInvestigation(useCallback(() => router.refresh(), [router]));
   const busy = run.phase === "running";
   const result = run.phase === "done" ? run.result : busy ? null : latest;
@@ -34,14 +36,16 @@ export function CaseInvestigation({
         <h2 id="investigation" className="title text-[27px]">
           Investigation
         </h2>
-        <button
-          type="button"
-          onClick={() => void start(caseId)}
-          disabled={busy}
-          className="h-12 rounded-[16px] bg-ink px-6 text-[15.5px] font-[640] text-white transition-colors enabled:hover:bg-black disabled:bg-soft disabled:text-mut"
-        >
-          {busy ? "Investigating…" : result ? "Run again" : "Investigate"}
-        </button>
+        {canInvestigate && (
+          <button
+            type="button"
+            onClick={() => void start(caseId)}
+            disabled={busy}
+            className="h-12 rounded-[16px] bg-ink px-6 text-[15.5px] font-[640] text-white transition-colors enabled:hover:bg-black disabled:bg-soft disabled:text-mut"
+          >
+            {busy ? "Investigating…" : result ? "Run again" : "Investigate"}
+          </button>
+        )}
       </div>
       <div className="mt-5">
         <Progress run={progress} />
@@ -50,8 +54,10 @@ export function CaseInvestigation({
       {run.phase === "failed" && <p className="mt-5 text-[16.5px] text-critical">{run.message}</p>}
       {!result && !steps.length && run.phase === "idle" && (
         <p className="mt-5 max-w-[60ch] text-[16.5px] text-mut">
-          The safety verdict is already worked out. Investigate to get the root cause and the next steps, with the events
-          that support them.
+          The safety verdict is already worked out.{" "}
+          {canInvestigate
+            ? "Investigate to get the root cause and the next steps, with the events that support them."
+            : "An operator can investigate it to add the root cause and the next steps."}
         </p>
       )}
       {result && <Findings result={result} timeline={timeline} />}

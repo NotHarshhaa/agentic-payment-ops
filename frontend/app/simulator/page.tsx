@@ -3,13 +3,14 @@ import type { Metadata } from "next";
 import { PageHeader } from "@/components/page-header";
 import { Section } from "@/components/section";
 import { Simulator } from "@/components/simulator";
-import { get } from "@/lib/api";
+import { allow, get } from "@/lib/api";
 import { amounts, count, words } from "@/lib/format";
 import type { Policy } from "@/lib/types";
 
 export const metadata: Metadata = { title: "Simulator" };
 
 export default async function SimulatorPage() {
+  await allow("view");
   const policy = await get<Policy>("/api/policy");
   const rules = [
     { rule: "Attempts", limit: `At most ${policy.max_attempts}` },

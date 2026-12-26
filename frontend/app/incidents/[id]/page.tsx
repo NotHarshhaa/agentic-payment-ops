@@ -3,7 +3,7 @@ import Link from "next/link";
 
 import { PaymentTable } from "@/components/payment-table";
 import { Section } from "@/components/section";
-import { get } from "@/lib/api";
+import { allow, get } from "@/lib/api";
 import { filterHref, groupFilters } from "@/lib/filters";
 import { actionSentence, amounts, clock, count, dayAndTime, duration, words, zoneLabel } from "@/lib/format";
 import type { IncidentDetail } from "@/lib/types";
@@ -14,6 +14,7 @@ const SHOWN = 10;
 
 export default async function IncidentPage({ params }: PageProps<"/incidents/[id]">) {
   const { id } = await params;
+  await allow("view");
   const { incident, evidence, action_groups: groups, cases } = await get<IncidentDetail>(`/api/incidents/${id}`);
 
   return (

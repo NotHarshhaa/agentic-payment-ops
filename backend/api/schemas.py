@@ -3,7 +3,7 @@
 from datetime import date
 from typing import Literal
 
-from pydantic import AwareDatetime, BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from backend.agents.copilot import Turn
 from backend.domain import (
@@ -265,8 +265,11 @@ class EvaluationPage(BaseModel):
 
 
 class ReviewRequest(BaseModel):
+    """The reviewer is whoever is signed in, so a request that names one is refused."""
+
+    model_config = ConfigDict(extra="forbid")
+
     decision: ReviewDecision
-    reviewer: str = Field(min_length=1, max_length=80, pattern=r"\S")
     note: str = Field(default="", max_length=1000)
 
 
