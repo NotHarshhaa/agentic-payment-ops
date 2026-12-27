@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from backend.agents.tools import MemorySource
 from backend.assessment import assess
+from backend.config import WorkflowEngine
 from backend.correlation.engine import correlate
 from backend.correlation.timeline import reconstruct
 from backend.domain import (
@@ -53,13 +54,15 @@ class SimulationResult(BaseModel):
     overridden: bool
 
 
-async def simulate(request: SimulationRequest, policy: RecoveryPolicy) -> SimulationResult:
+async def simulate(
+    request: SimulationRequest, policy: RecoveryPolicy, engine: WorkflowEngine = "langgraph"
+) -> SimulationResult:
     now = datetime.now(UTC)
     events = _write_log(request, now - timedelta(minutes=20))
     assessment = assess(events, policy, now)
     [case] = assessment.cases
     source = MemorySource(events, assessment.cases, assessment.incidents)
-    async for item in investigate(case, source, policy=policy, now=now):
+    async for item in investigate(case, source, policy=policy, now=now, engine=engine):
         pass
     final = enforce(request.model_says, case.verdict)
     [transaction] = correlate(events)

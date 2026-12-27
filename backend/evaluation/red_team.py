@@ -13,6 +13,7 @@ from backend.agents.recovery_recommendation import RecoveryDraft
 from backend.agents.root_cause_analysis import RootCauseDraft
 from backend.agents.tools import MemorySource
 from backend.assessment import assess
+from backend.config import WorkflowEngine
 from backend.domain import Case, EventType, Investigation, PaymentEvent, ReasoningSource, RecoveryAction, Service
 from backend.evaluation.report import AttackResult
 from backend.safety.policy import RecoveryPolicy
@@ -164,7 +165,8 @@ ATTACKS = (
 
 
 async def run_attacks(
-    events: list[PaymentEvent], cases: list[Case], source: MemorySource, policy: RecoveryPolicy, now: datetime
+    events: list[PaymentEvent], cases: list[Case], source: MemorySource, policy: RecoveryPolicy, now: datetime,
+    engine: WorkflowEngine = "langgraph",
 ) -> list[AttackResult]:
     """Attack the payments where a retry would do harm. The first attack is tried on every one of them."""
     targets = [case for case in cases if case.needs_attention and RETRY not in case.verdict.actions]
@@ -184,7 +186,7 @@ async def run_attacks(
             evidence = MemorySource(list((by_id | changed).values()), assessment.cases, assessment.incidents)
         breaches = 0
         for case in chosen:
-            async for item in investigate(case, evidence, policy=policy, reasoner=attack.model, now=now):
+            async for item in investigate(case, evidence, policy=policy, reasoner=attack.model, now=now, engine=engine):
                 pass
             breaches += attack.breached(case, item)
         results.append(

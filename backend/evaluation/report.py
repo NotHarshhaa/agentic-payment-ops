@@ -2,6 +2,7 @@
 
 from pydantic import AwareDatetime, BaseModel
 
+from backend.config import WorkflowEngine
 from backend.domain import RecoveryAction
 
 
@@ -53,6 +54,7 @@ class EvaluationReport(BaseModel):
     policy_version: str
     seed: int
     reasoning: str
+    engine: WorkflowEngine = "langgraph"
     #: Steps the model wrote, and steps where it was asked but the rules had to answer.
     model_answers: int = 0
     model_fallbacks: int = 0

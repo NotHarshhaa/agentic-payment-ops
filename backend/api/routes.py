@@ -375,7 +375,7 @@ async def start_live(body: LiveRequest, operations: Ops, user: CurrentUser) -> L
 @viewing.post("/simulate")
 async def run_simulation(body: SimulationRequest, operations: Ops) -> SimulationResult:
     """Show what the safety engine would decide for an imaginary payment. Nothing is stored."""
-    return await simulate(body, operations.policy)
+    return await simulate(body, operations.policy, operations.engine)
 
 
 @viewing.post("/copilot")

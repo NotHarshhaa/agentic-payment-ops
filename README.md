@@ -184,6 +184,7 @@ Copy `.env.example` to `.env` and set what you need. Everything in this table is
 | Variable | When it is not set |
 |---|---|
 | `GEMINI_API_KEY` | Built-in rules explain causes and answer questions |
+| `WORKFLOW_ENGINE` | LangGraph runs the investigation. Set `pydantic_ai` to use Pydantic AI |
 | `DATABASE_URL` | Data goes to a local SQLite file |
 | `REDIS_URL` | Locks and cache stay in memory, which suits one worker |
 | `KAFKA_BOOTSTRAP_SERVERS` | Events arrive only through the API and the import page |
@@ -277,7 +278,7 @@ backend/
   correlation/     Joins events into payments, timelines and shared incidents
   reconciliation/  Compares processor, ledger and settlement records
   safety/          The seven retry checks and policy enforcement
-  workflows/       The LangGraph investigation
+  workflows/       The investigation, on LangGraph or Pydantic AI
   evaluation/      Scoring, attacks and the simple-retry comparison
   auth/            Single sign-on, sessions and roles
   services/        Database, Gemini, log import, simulator, Redis, Kafka

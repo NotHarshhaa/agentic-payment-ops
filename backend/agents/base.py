@@ -4,8 +4,6 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from time import perf_counter
 
-from langgraph.runtime import Runtime
-
 from backend.domain import AgentStep, PaymentEvent, ReasoningSource, ToolCall
 from backend.services.telemetry import AGENT_LATENCY, tracer
 from backend.workflows.state import InvestigationContext, InvestigationState
@@ -23,21 +21,28 @@ class AgentResult:
 
 
 Agent = Callable[[InvestigationState, InvestigationContext], Awaitable[AgentResult]]
-Node = Callable[[InvestigationState, Runtime[InvestigationContext]], Awaitable[dict]]
 
 
-def as_node(name: str, label: str, agent: Agent) -> Node:
-    async def node(state: InvestigationState, runtime: Runtime[InvestigationContext]) -> dict:
+@dataclass(frozen=True)
+class AgentSpec:
+    """An agent and the names it goes by. Any workflow engine can run it."""
+
+    name: str
+    label: str
+    agent: Agent
+
+    async def run(self, state: InvestigationState, context: InvestigationContext) -> dict:
+        """The changes to the state, with this agent's own step as the only entry in `steps`."""
         started = perf_counter()
-        with tracer.start_as_current_span(f"agent.{name}") as span:
+        with tracer.start_as_current_span(f"agent.{self.name}") as span:
             span.set_attribute("payment_ops.case_id", state["case_id"])
-            result = await agent(state, runtime.context)
+            result = await self.agent(state, context)
             span.set_attribute("payment_ops.source", result.source)
         elapsed = perf_counter() - started
-        AGENT_LATENCY.labels(name).observe(elapsed)
+        AGENT_LATENCY.labels(self.name).observe(elapsed)
         step = AgentStep(
-            agent=name,
-            label=label,
+            agent=self.name,
+            label=self.label,
             summary=result.summary,
             source=result.source,
             duration_ms=round(elapsed * 1000, 2),
@@ -45,8 +50,6 @@ def as_node(name: str, label: str, agent: Agent) -> Node:
             tool_calls=result.tool_calls,
         )
         return {**result.updates, "steps": [step]}
-
-    return node
 
 
 def evidence_for_model(events: list[PaymentEvent]) -> list[dict]:

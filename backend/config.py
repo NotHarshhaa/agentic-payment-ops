@@ -2,12 +2,15 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+WorkflowEngine = Literal["langgraph", "pydantic_ai"]
 
 
 
@@ -45,6 +48,9 @@ class Settings(BaseSettings):
     # Where people open the dashboard. The provider sends them back here.
     public_url: str = "http://localhost:3000"
     session_hours: float = Field(default=8, gt=0, le=24)
+
+    # What runs the investigation. Both run the same agents, in the same order, under the same safety engine.
+    workflow_engine: WorkflowEngine = "langgraph"
 
     # LLM. Without a key, agents use their rule-based reasoning.
     gemini_api_key: SecretStr | None = None

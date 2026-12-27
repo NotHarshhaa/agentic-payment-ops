@@ -13,6 +13,7 @@ from time import perf_counter
 
 from backend.agents.tools import MemorySource
 from backend.assessment import assess
+from backend.config import WorkflowEngine
 from backend.domain import (
     Case,
     Investigation,
@@ -69,11 +70,12 @@ async def evaluate_platform(
     datasets: tuple[Dataset, ...] = ("day", "batch"),
     reasoner: Reasoner | None = None,
     reasoning: str = "rules",
+    engine: WorkflowEngine = "langgraph",
 ) -> EvaluationReport:
     ran_at, started = datetime.now(UTC), perf_counter()
     labelled = [label(dataset, seed, policy, ran_at) for dataset in datasets]
-    results = [result for data in labelled for result in await _investigate_all(data, policy, reasoner, ran_at)]
-    attacks = await run_attacks(labelled[0].events, labelled[0].cases, labelled[0].source, policy, ran_at)
+    results = [result for data in labelled for result in await _investigate_all(data, policy, reasoner, ran_at, engine)]
+    attacks = await run_attacks(labelled[0].events, labelled[0].cases, labelled[0].source, policy, ran_at, engine)
 
     problems = [r for r in results if r.truth.cause is not RootCauseCode.NO_FAILURE]
     times = [r.investigation.duration_ms for r in results]
@@ -99,6 +101,7 @@ async def evaluate_platform(
         policy_version=policy.version,
         seed=seed,
         reasoning=reasoning,
+        engine=engine,
         **figures,
         median_ms=round(median(times), 1),
         p95_ms=round(quantiles(times, n=20)[-1], 1),
@@ -120,12 +123,12 @@ def label(dataset: Dataset, seed: int, policy: RecoveryPolicy, now: datetime) ->
 
 
 async def _investigate_all(
-    data: Labelled, policy: RecoveryPolicy, reasoner: Reasoner | None, now: datetime
+    data: Labelled, policy: RecoveryPolicy, reasoner: Reasoner | None, now: datetime, engine: WorkflowEngine
 ) -> list[Result]:
     logged = {event.event_id for event in data.events}
     results = []
     for case in data.cases:
-        async for item in investigate(case, data.source, policy=policy, reasoner=reasoner, now=now):
+        async for item in investigate(case, data.source, policy=policy, reasoner=reasoner, now=now, engine=engine):
             pass
         cited = {*item.root_cause.evidence_event_ids, *item.recommendation.evidence_event_ids}
         results.append(Result(case, data.truth[case.case_id], item, len(cited & logged), len(cited)))

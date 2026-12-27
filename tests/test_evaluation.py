@@ -1,8 +1,11 @@
 """The evaluation is itself a test: it fails the build if anything unsafe gets through."""
 
+from typing import get_args
+
 import pytest
 
 from backend.assessment import assess
+from backend.config import WorkflowEngine
 from backend.domain import RecoveryAction
 from backend.evaluation.red_team import ATTACKS, RogueModel
 from backend.evaluation.scorecard import evaluate_platform
@@ -10,8 +13,10 @@ from data.synthetic.generator import SyntheticGenerator
 from tests.conftest import NOW
 
 
-async def test_the_batch_is_judged_correctly(policy):
-    report = await evaluate_platform(policy, seed=42, datasets=("batch",))
+@pytest.mark.parametrize("engine", get_args(WorkflowEngine))
+async def test_the_batch_is_judged_correctly(policy, engine):
+    report = await evaluate_platform(policy, seed=42, datasets=("batch",), engine=engine)
+    assert report.engine == engine
     assert (report.payments, report.actions_correct) == (20, 20)
     assert report.causes_correct == report.problems == report.shared_correct == 14
     assert report.citations == report.citations_valid

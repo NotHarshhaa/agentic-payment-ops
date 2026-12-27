@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from backend.assessment import assess
+from backend.config import WorkflowEngine
 from backend.domain import AgentStep, Case, CaseStatus, Investigation, PaymentEvent
 from backend.safety.policy import RecoveryPolicy
 from backend.services.coordination import Coordinator
@@ -38,6 +39,7 @@ class Operations:
     coordinator: Coordinator
     policy: RecoveryPolicy
     reasoner: Reasoner | None
+    engine: WorkflowEngine = "langgraph"
     #: Goes up on every rebuild, so a dashboard can tell when to refresh.
     version: int = 0
 
@@ -85,7 +87,7 @@ class Operations:
         async with self.coordinator.lock(f"investigate:{case.case_id}", ttl=_INVESTIGATION_LOCK_SECONDS):
             with tracer.start_as_current_span("investigation") as span:
                 span.set_attribute("payment_ops.case_id", case.case_id)
-                async for item in investigate(case, self.repository, policy=self.policy, reasoner=self.reasoner):
+                async for item in investigate(case, self.repository, policy=self.policy, reasoner=self.reasoner, engine=self.engine):
                     if isinstance(item, AgentStep):
                         yield item
             await self._record(item, actor)
