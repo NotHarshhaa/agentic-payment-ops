@@ -1,6 +1,7 @@
 import asyncio
 import json
 from types import SimpleNamespace
+from typing import get_args
 
 import httpx
 import pytest
@@ -11,8 +12,10 @@ from backend.agents.hypotheses import ROUTES
 from backend.agents.recovery_recommendation import RecoveryDraft
 from backend.agents.root_cause_analysis import RootCauseDraft
 from backend.agents.tools import IdentifierArguments, MemorySource
+from backend.config import Settings, WorkflowEngine
 from backend.domain import ReasoningSource, RecoveryAction, RootCauseCode
-from backend.services.llm import GeminiReasoner, LLMError
+from backend.services.llm import GeminiReasoner, LLMError, create_reasoner
+from backend.services.llm_pydantic_ai import PydanticAIReasoner
 from backend.workflows import investigation as workflow
 from tests.conftest import NOW
 
@@ -39,13 +42,18 @@ class FakeReasoner:
         return ""
 
 
+@pytest.fixture(params=get_args(WorkflowEngine))
+def engine(request):
+    return request.param
+
+
 @pytest.fixture
-def investigate(dataset, assessed, policy):
+def investigate(dataset, assessed, policy, engine):
     source = MemorySource(dataset, assessed.cases, assessed.incidents)
 
     async def run(pick, reasoner=None):
         case = next(c for c in assessed.cases if pick(c))
-        async for item in workflow.investigate(case, source, policy=policy, reasoner=reasoner, now=NOW):
+        async for item in workflow.investigate(case, source, policy=policy, reasoner=reasoner, now=NOW, engine=engine):
             pass
         return case, item
 
@@ -182,16 +190,22 @@ async def test_customer_and_merchant_are_never_sent_to_the_model(investigate):
     assert case.merchant_id not in sent
 
 
-def gemini(handler, timeout=5, attempt_seconds=5) -> GeminiReasoner:
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    return GeminiReasoner("test-key", "gemini-test", timeout, types.HttpOptions(httpx_async_client=client), attempt_seconds=attempt_seconds)
+@pytest.fixture(params=[GeminiReasoner, PydanticAIReasoner])
+def gemini(request):
+    """Either model client, talking to a fake Gemini."""
+
+    def build(handler, timeout=5, attempt_seconds=5):
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        return request.param("test-key", "gemini-test", timeout, types.HttpOptions(httpx_async_client=client), attempt_seconds=attempt_seconds)
+
+    return build
 
 
 def reply(text: str) -> httpx.Response:
     return httpx.Response(200, json={"candidates": [{"content": {"role": "model", "parts": [{"text": text}]}}]})
 
 
-async def test_gemini_request_asks_for_the_schema_and_parses_the_answer():
+async def test_gemini_request_asks_for_the_schema_and_parses_the_answer(gemini):
     requests = []
 
     def handler(request):
@@ -211,12 +225,12 @@ async def test_gemini_request_asks_for_the_schema_and_parses_the_answer():
      httpx.Response(403, json={"error": {"code": 403, "message": "bad key", "status": "PERMISSION_DENIED"}})],
     ids=["not json", "wrong shape", "empty", "api error"],
 )
-async def test_every_bad_gemini_answer_becomes_an_llm_error(response):
+async def test_every_bad_gemini_answer_becomes_an_llm_error(gemini, response):
     with pytest.raises(LLMError):
         await gemini(lambda request: response).answer("Explain", {}, RootCauseDraft)
 
 
-async def test_connection_failures_open_the_breaker():
+async def test_connection_failures_open_the_breaker(gemini):
     calls = []
 
     def handler(request):
@@ -234,14 +248,14 @@ async def test_connection_failures_open_the_breaker():
     assert len(calls) == before
 
 
-async def test_temporary_api_errors_are_retried_once():
+async def test_temporary_api_errors_are_retried_once(gemini):
     replies = [httpx.Response(503, json={"error": {"code": 503, "message": "busy", "status": "UNAVAILABLE"}}),
                reply(json.dumps(cause_draft("e1")))]
     answer = await gemini(lambda request: replies.pop(0)).answer("Explain", {}, RootCauseDraft)
     assert answer.code is RootCauseCode.DB_POOL_EXHAUSTION
 
 
-async def test_a_stalled_call_is_dropped_and_sent_again():
+async def test_a_stalled_call_is_dropped_and_sent_again(gemini):
     calls = []
 
     async def handler(request):
@@ -257,7 +271,7 @@ async def test_a_stalled_call_is_dropped_and_sent_again():
     assert (reasoner.status.state, reasoner.status.failed) == ("working", 0)
 
 
-async def test_the_whole_answer_still_has_a_time_limit():
+async def test_the_whole_answer_still_has_a_time_limit(gemini):
     async def handler(request):
         await asyncio.sleep(30)
 
@@ -267,7 +281,7 @@ async def test_the_whole_answer_still_has_a_time_limit():
             await reasoner.answer("Explain", {}, RootCauseDraft)
 
 
-async def test_a_used_up_quota_is_not_asked_again_before_it_resets():
+async def test_a_used_up_quota_is_not_asked_again_before_it_resets(gemini):
     calls = []
 
     def handler(request):
@@ -280,7 +294,7 @@ async def test_a_used_up_quota_is_not_asked_again_before_it_resets():
     assert len(calls) == 1
 
 
-async def test_status_follows_what_the_last_call_did():
+async def test_status_follows_what_the_last_call_did(gemini):
     replies = [httpx.Response(403, json={"error": {"code": 403, "message": "no", "status": "PERMISSION_DENIED"}}),
                reply(json.dumps(cause_draft("e1")))]
     reasoner = gemini(lambda request: replies.pop(0))
@@ -299,7 +313,7 @@ def call_reply(name, args):
     return httpx.Response(200, json={"candidates": [{"content": {"role": "model", "parts": [part]}}]})
 
 
-async def test_gemini_tool_loop_runs_tools_and_stops_at_the_budget():
+async def test_gemini_tool_loop_runs_tools_and_stops_at_the_budget(gemini):
     requests, ran = [], []
 
     def handler(request):
@@ -319,3 +333,100 @@ async def test_gemini_tool_loop_runs_tools_and_stops_at_the_budget():
     # The model's own turn goes back with its reasoning signature, or Gemini rejects the next request.
     assert requests[1]["contents"][1]["parts"][0]["thoughtSignature"] == "c2lnbmF0dXJl"
     assert requests[1]["contents"][2]["parts"][0]["functionResponse"]["response"] == {"finding": "nothing"}
+
+
+async def test_the_tool_loop_ends_when_the_model_never_answers(gemini):
+    requests, ran = [], []
+
+    def handler(request):
+        requests.append(request)
+        return call_reply("trace_identifier", {"value": "PR-1"})
+
+    async def run(name, arguments):
+        ran.append(name)
+        return {"finding": "nothing"}
+
+    tool = SimpleNamespace(name="trace_identifier", description="Find events", arguments=IdentifierArguments)
+    with pytest.raises(LLMError):
+        await gemini(handler).use_tools("Look", {}, [tool], run, max_calls=2)
+    assert (len(requests), len(ran)) == (3, 2)
+
+
+async def test_lookups_asked_for_together_run_in_order_and_within_the_budget(gemini):
+    replies, ran = [], []
+    parts = [{"functionCall": {"name": "trace_identifier", "args": {"value": f"PR-{n}"}}} for n in range(4)]
+    replies = [httpx.Response(200, json={"candidates": [{"content": {"role": "model", "parts": parts}}]}), reply("Done.")]
+
+    async def run(name, arguments):
+        await asyncio.sleep(0.03 if not ran else 0)
+        ran.append(arguments["value"])
+        return {"finding": "nothing"}
+
+    tool = SimpleNamespace(name="trace_identifier", description="Find events", arguments=IdentifierArguments)
+    answer = await gemini(lambda request: replies.pop(0)).use_tools("Look", {}, [tool], run, max_calls=3)
+    assert answer == "Done."
+    assert ran == ["PR-0", "PR-1", "PR-2"]
+
+
+def test_the_setting_picks_the_client_and_langgraph_is_the_default():
+    def client(**chosen):
+        return create_reasoner(Settings(_env_file=None, gemini_api_key="test-key", **chosen))
+
+    assert Settings(_env_file=None).workflow_engine == "langgraph"
+    assert type(client()) is GeminiReasoner
+    assert type(client(workflow_engine="pydantic_ai")) is PydanticAIReasoner
+    with pytest.raises(ValueError):
+        client(workflow_engine="crewai")
+
+
+async def test_both_engines_give_the_same_result(dataset, assessed, policy):
+    source = MemorySource(dataset, assessed.cases, assessed.incidents)
+    timings = {"investigation_id": True, "started_at": True, "duration_ms": True, "steps": {"__all__": {"duration_ms"}}}
+    for case in {case.status: case for case in assessed.cases}.values():
+        results = []
+        for name in get_args(WorkflowEngine):
+            items = [item async for item in workflow.investigate(case, source, policy=policy, now=NOW, engine=name)]
+            assert items[:-1] == items[-1].steps
+            results.append(items[-1].model_dump(exclude=timings))
+        assert results[0] == results[1]
+
+
+async def test_an_engine_passes_on_an_unexpected_error(investigate):
+    def broken(evidence):
+        raise ZeroDivisionError
+
+    with pytest.raises(ZeroDivisionError):
+        await investigate(is_example, FakeReasoner(cause=broken))
+
+
+async def test_leaving_half_way_stops_the_investigation(dataset, assessed, policy, engine):
+    """A browser can disconnect at any step, and another task may close the generator."""
+    case = next(c for c in assessed.cases if is_example(c))
+    started, stopped = asyncio.Event(), asyncio.Event()
+
+    class Waiting(FakeReasoner):
+        async def use_tools(self, *args, **kwargs):
+            started.set()
+            try:
+                await asyncio.sleep(30)
+            finally:
+                stopped.set()
+
+    source = MemorySource(dataset, assessed.cases, assessed.incidents)
+    items = workflow.investigate(case, source, policy=policy, reasoner=Waiting(), now=NOW, engine=engine)
+
+    async def watch():
+        async for _ in items:
+            pass
+
+    watcher = asyncio.create_task(watch())
+    async with asyncio.timeout(5):
+        await started.wait()
+        watcher.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await watcher
+        await stopped.wait()
+
+    early = workflow.investigate(case, source, policy=policy, now=NOW, engine=engine)
+    await anext(early)
+    await asyncio.create_task(early.aclose())

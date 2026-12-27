@@ -1,63 +1,28 @@
-"""The LangGraph investigation workflow.
-
-    correlation -> timeline -> failure analysis -> reconciliation
-        -> [evidence investigation -> root cause <-> evidence critic]
-        -> safety engine -> recovery recommendation -> safety enforcement
-
-The bracketed part is skipped for healthy payments. The critic can send a model's explanation back to the
-root cause agent once. The safety engine runs before the recovery agent so the agent can explain the
-verdict, and again after it so the agent cannot loosen it.
-"""
+"""The investigation run by LangGraph, the default engine. `workflows/steps.py` explains the order."""
 
 from collections.abc import AsyncIterator
 
 from langgraph.graph import END, START, StateGraph
+from langgraph.runtime import Runtime
 
-from backend.agents.base import AgentResult, as_node
-from backend.agents.event_correlation import correlate_events
-from backend.agents.evidence_critic import needs_revision, review_root_cause
-from backend.agents.evidence_investigation import investigate_evidence
-from backend.agents.failure_analysis import analyse_failure, needs_root_cause
-from backend.agents.reconciliation_analysis import analyse_reconciliation
-from backend.agents.recovery_recommendation import finalise, propose_recovery
-from backend.agents.root_cause_analysis import analyse_root_cause
-from backend.agents.timeline_reconstruction import reconstruct_timeline
-from backend.safety.engine import SafetyInput, evaluate
+from backend.agents.base import AgentSpec
+from backend.agents.evidence_critic import needs_revision
+from backend.agents.failure_analysis import needs_root_cause
 from backend.workflows.state import InvestigationContext, InvestigationState
+from backend.workflows.steps import AGENTS
 
 
-async def evaluate_safety(state: InvestigationState, context: InvestigationContext) -> AgentResult:
-    verdict = evaluate(
-        SafetyInput(
-            transaction=state["transaction"],
-            snapshot=state["snapshot"],
-            reconciliation=state["reconciliation"],
-            status=state["status"],
-            incident=state.get("incident"),
-            suspected_duplicate_ids=state["suspected_duplicate_ids"],
-        ),
-        context.policy,
-    )
-    passed = sum(check.passed for check in verdict.checks)
-    outcome = "A retry is allowed" if verdict.retry_permitted else "A retry is not allowed"
-    return AgentResult({"verdict": verdict}, f"{outcome}: {passed} of {len(verdict.checks)} checks passed.")
+def _as_node(spec: AgentSpec):
+    async def node(state: InvestigationState, runtime: Runtime[InvestigationContext]) -> dict:
+        return await spec.run(state, runtime.context)
+
+    return node
 
 
 def build_graph():
     graph = StateGraph(InvestigationState, context_schema=InvestigationContext)
-    for name, label, agent in (
-        ("event_correlation", "Event correlation", correlate_events),
-        ("timeline_reconstruction", "Timeline", reconstruct_timeline),
-        ("failure_analysis", "Failure analysis", analyse_failure),
-        ("reconciliation_analysis", "Reconciliation", analyse_reconciliation),
-        ("evidence_investigation", "Evidence search", investigate_evidence),
-        ("root_cause_analysis", "Root cause", analyse_root_cause),
-        ("evidence_critic", "Evidence critic", review_root_cause),
-        ("safety_engine", "Safety engine", evaluate_safety),
-        ("recovery_recommendation", "Recovery proposal", propose_recovery),
-        ("safety_enforcement", "Safety sign-off", finalise),
-    ):
-        graph.add_node(name, as_node(name, label, agent))
+    for spec in AGENTS:
+        graph.add_node(spec.name, _as_node(spec))
 
     graph.add_edge(START, "event_correlation")
     graph.add_edge("event_correlation", "timeline_reconstruction")

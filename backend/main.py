@@ -42,6 +42,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             coordinator=coordinator,
             policy=RecoveryPolicy.load(settings.policy_path),
             reasoner=reasoner,
+            engine=settings.workflow_engine,
         )
         app.state.operations = operations
         app.state.settings = settings
@@ -50,6 +51,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             logger.warning("Test accounts are on: anyone on this machine can sign in with any role")
         elif provider is None:
             logger.warning("Nobody can sign in. Set OIDC_ISSUER, or DEMO_ACCOUNTS=true for a local demo")
+        logger.info("Investigating with %s", settings.workflow_engine)
         logger.info("Reasoning with %s", settings.gemini_model if reasoner else "rules (no GEMINI_API_KEY)")
 
         if settings.auto_seed and await operations.repository.count_events() == 0:

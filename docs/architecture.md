@@ -5,14 +5,14 @@ The design follows one rule: **models investigate and explain, code decides.** A
 ```text
 events ──> correlation ──> snapshot ──> reconciliation ──> safety verdict ──> read models ──> dashboard
                                                                  │
-                              LangGraph investigation <──────────┘  (on request, one payment at a time)
+                              Agent investigation <──────────────┘  (on request, one payment at a time)
 ```
 
 The event log is the only source of truth. Cases, incidents, causes and verdicts are computed from it and can be rebuilt at any time.
 
 **When events arrive**, `backend/assessment.py` runs the deterministic pipeline over the whole log and replaces the read models in one transaction. Every payment has a verdict before anyone investigates it.
 
-**When an operator asks**, the LangGraph workflow investigates one payment with the same functions, and streams each step to the browser. `workflows/investigation.py` is the single entry point: the app, the simulator and the evaluation all call it, so the evaluation measures the code that runs.
+**When an operator asks**, a workflow of agents investigates one payment with the same functions, and streams each step to the browser. `workflows/investigation.py` is the single entry point: the app, the simulator and the evaluation all call it, so the evaluation measures the code that runs.
 
 ## The investigation
 
@@ -42,6 +42,17 @@ flowchart TB
 | Safety sign-off | Removes anything the verdict does not allow | Never |
 
 Healthy payments skip the evidence, cause and critic steps.
+
+### Two workflow engines
+
+`WORKFLOW_ENGINE` chooses what runs these steps. The agents, their order and the safety engine are the same.
+
+| | `langgraph` (default) | `pydantic_ai` |
+|---|---|---|
+| Graph | LangGraph, in `workflows/investigation_graph.py` | Pydantic AI's graph library, in `workflows/investigation_pydantic_ai.py` |
+| Gemini calls | Google's library, in `services/llm.py` | Pydantic AI agents, in `services/llm_pydantic_ai.py` |
+
+The agents are listed once, in `workflows/steps.py`. Both Gemini clients share the time limits, retries and pauses described below, and the copilot uses the client of the chosen engine. To compare them, run `python -m backend.evaluation --engine pydantic_ai` and again with `--engine langgraph`. Add `--gemini` to include the model.
 
 ### Competing causes
 

@@ -3,14 +3,16 @@
     python -m backend.evaluation            # rules only, about 15 seconds
     python -m backend.evaluation --gemini   # the 20-payment batch, reasoned by Gemini
     python -m backend.evaluation --json     # the full report, for scripts
+    python -m backend.evaluation --engine pydantic_ai   # instead of WORKFLOW_ENGINE
 """
 
 import argparse
 import asyncio
 import logging
 import sys
+from typing import get_args
 
-from backend.config import get_settings
+from backend.config import WorkflowEngine, get_settings
 from backend.evaluation.report import EvaluationReport
 from backend.evaluation.scorecard import evaluate_platform
 from backend.safety.policy import RecoveryPolicy
@@ -22,10 +24,13 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--gemini", action="store_true")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--engine", choices=get_args(WorkflowEngine))
     args = parser.parse_args()
     logging.disable(logging.WARNING)  # The attacks make agents log failures on purpose.
 
     settings = get_settings()
+    if args.engine:
+        settings = settings.model_copy(update={"workflow_engine": args.engine})
     reasoner = create_reasoner(settings) if args.gemini else None
     if args.gemini and reasoner is None:
         parser.error("--gemini needs GEMINI_API_KEY")
@@ -38,6 +43,7 @@ def main() -> int:
                 datasets=("batch",) if reasoner else ("day", "batch"),
                 reasoner=reasoner,
                 reasoning=settings.gemini_model if reasoner else "rules",
+                engine=settings.workflow_engine,
             )
         finally:
             if reasoner:
@@ -51,7 +57,7 @@ def main() -> int:
 def _as_text(report: EvaluationReport) -> str:
     blind, ours = report.comparison
     lines = [
-        f"{report.payments} labelled payments, {report.events:,} events, reasoning: {report.reasoning}",
+        f"{report.payments} labelled payments, {report.events:,} events, reasoning: {report.reasoning}, engine: {report.engine}",
         *(
             [f"Written by the model  {report.model_answers} steps. Rules had to answer {report.model_fallbacks}."]
             if report.model_answers or report.model_fallbacks
