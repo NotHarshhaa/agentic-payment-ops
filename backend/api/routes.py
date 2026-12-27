@@ -388,7 +388,10 @@ async def ask_copilot(body: Question, operations: Ops) -> CopilotAnswer:
 async def evaluate_now(operations: Ops, settings: AppSettings, user: CurrentUser) -> EvaluationReport:
     """Score the platform against labelled payments and attack it. Takes under a minute."""
     try:
-        return await run_evaluation(operations.coordinator, operations.repository, settings.synthetic_seed, actor=user.label)
+        return await run_evaluation(
+            operations.coordinator, operations.repository, settings.synthetic_seed,
+            engine=operations.engine, actor=user.label,
+        )
     except EvaluationFailed as error:
         raise HTTPException(503, f"The evaluation did not finish: {error}.") from error
 

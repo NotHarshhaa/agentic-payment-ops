@@ -5,7 +5,7 @@ import logging
 import subprocess
 import sys
 
-from backend.config import PROJECT_ROOT
+from backend.config import PROJECT_ROOT, WorkflowEngine
 from backend.evaluation.report import EvaluationReport
 from backend.services.coordination import Coordinator
 from backend.services.repository import Repository
@@ -19,12 +19,14 @@ class EvaluationFailed(Exception):
     pass
 
 
-async def run_evaluation(coordinator: Coordinator, repository: Repository, seed: int, *, actor: str) -> EvaluationReport:
+async def run_evaluation(
+    coordinator: Coordinator, repository: Repository, seed: int, *, engine: WorkflowEngine, actor: str
+) -> EvaluationReport:
     async with coordinator.lock("evaluation", ttl=_TIMEOUT_SECONDS):
         try:
             process = await asyncio.to_thread(
                 subprocess.run,
-                [sys.executable, "-m", "backend.evaluation", "--json", "--seed", str(seed)],
+                [sys.executable, "-m", "backend.evaluation", "--json", "--seed", str(seed), "--engine", engine],
                 cwd=PROJECT_ROOT, capture_output=True, timeout=_TIMEOUT_SECONDS, check=False,
             )
         except subprocess.TimeoutExpired as error:

@@ -206,3 +206,22 @@ def test_a_live_scenario_arrives_while_watching(client):
     assert pulse["version"] > version
     first = client.get(f"/api/transactions/{run['payment_ids'][0]}").json()
     assert first["case"]["transaction_ids"] == [run["payment_ids"][0]]
+
+
+@pytest.mark.parametrize("engine", ["langgraph", "pydantic_ai"])
+def test_the_evaluation_scores_the_engine_the_app_uses(client, monkeypatch, engine):
+    """It runs in another process, which would otherwise read the setting for itself."""
+    commands = []
+
+    class Failed:
+        returncode, stdout, stderr = 2, b"", b""
+
+    def run(command, **kwargs):
+        commands.append(command)
+        return Failed
+
+    monkeypatch.setattr(evaluator.subprocess, "run", run)
+    monkeypatch.setattr(client.app.state.operations, "engine", engine)
+    client.post("/api/evaluation")
+    [command] = commands
+    assert command[command.index("--engine") + 1] == engine
